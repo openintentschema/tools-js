@@ -288,25 +288,13 @@ function* r15PassportIntents(document: Document): Generator<Report> {
   }
 }
 
-/** R16: a passport carries an approved or passed release decision for a build whose
- * digest matches a subject of the statement. */
+/** R16: a passport carries an approved or passed release decision for a build that covers every
+ * subject of the statement, by its own digest or that of one of its inputs. */
 function* r16ReleaseDecision(document: Document): Generator<Report> {
   if (document.passport === undefined) return;
-  for (const entry of document.ofType('decision')) {
-    const decision = entry.record;
-    if (decision.gate !== 'release' || !['approved', 'passed'].includes(decision.outcome)) continue;
-    const build = document.record(decision.subject);
-    if (
-      build !== undefined &&
-      build.type === 'artifact' &&
-      build.kind === 'build' &&
-      document.subjects.some((subject) => equal(build.digest, subject))
-    ) {
-      return;
-    }
-  }
+  if (releasedBuild(document, document.subjects) !== undefined) return;
   const message =
-    'no release decision with outcome approved or passed for a build whose digest matches a subject of the statement';
+    'no release decision with outcome approved or passed for a build that covers every subject of the statement';
   yield report('violation', 'R16', message, '$.predicate.records');
 }
 
@@ -337,6 +325,100 @@ function* r17Digests(document: Document): Generator<Report> {
   }
 }
 
+/** R18: a decision that names an authority rests on an approved delegation to its deciding actor
+ * that grants its gate, subject and models and holds when it is decided. A delegation rests on
+ * none, names another actor than its own, and SHOULD be made by a human (info). */
+function* r18Delegation(document: Document): Generator<Report> {
+  for (const entry of document.ofType('decision')) {
+    const decision = entry.record;
+    if ('authority' in decision) {
+      for (const message of authority(document, decision)) {
+        yield report('violation', 'R18', message, `${entry.path}.authority`);
+      }
+    }
+    if (decision.gate !== 'delegation') continue;
+    if ('authority' in decision) {
+      const message =
+        'a delegation rests on no delegation: a delegate cannot pass its authority on';
+      yield report('violation', 'R18', message, `${entry.path}.authority`);
+    }
+    const subject = document.record(decision.subject);
+    if (subject !== undefined && subject.type !== 'actor') {
+      const message = `a delegation names an actor, not ${kindOf(subject)}`;
+      yield report('violation', 'R18', message, `${entry.path}.subject`);
+    } else if (actorId(decision.subject) === actorId(decision.decidedBy)) {
+      const message = `${decision.decidedBy} delegates to itself`;
+      yield report('violation', 'R18', message, `${entry.path}.subject`);
+    }
+    if (isHuman(document, decision.decidedBy) === false) {
+      const message = `a delegation SHOULD be made by a human, not ${decision.decidedBy}`;
+      yield report('info', 'R18', message, `${entry.path}.decidedBy`);
+    }
+  }
+}
+
+/** Why the record a decision names as authority does not carry it (R18). */
+function* authority(document: Document, decision: OisRecord): Generator<string> {
+  const delegation = document.record(decision.authority);
+  if (delegation === undefined) return;
+  const name: string = delegation.id;
+  if (delegation.type !== 'decision' || delegation.gate !== 'delegation') {
+    const gate = delegation.type === 'decision' ? ` with gate ${delegation.gate}` : '';
+    yield `${name} is no delegation, but ${a(delegation.type)}${gate}`;
+    return;
+  }
+  const grants: OisRecord = delegation.grants;
+  if (delegation.outcome !== 'approved') {
+    yield `delegation ${name} is ${delegation.outcome}, not approved`;
+  }
+  if (delegation.subject !== decision.decidedBy) {
+    yield `delegation ${name} is to ${delegation.subject}, not to ${decision.decidedBy}`;
+  }
+  if (!grants.gates.includes(decision.gate)) {
+    yield `delegation ${name} does not grant the gate ${decision.gate}`;
+  }
+  if ('subjects' in grants && !grants.subjects.includes(decision.subject)) {
+    yield `delegation ${name} does not cover the subject ${decision.subject}`;
+  }
+  if ('models' in grants) {
+    for (const model of (decision.models ?? []) as string[]) {
+      if (!grants.models.includes(model)) {
+        yield `delegation ${name} does not cover the model ${model}`;
+      }
+    }
+  }
+  const decided = time(decision.decidedAt);
+  if (time(delegation.decidedAt) > decided) {
+    yield `delegation ${name} was decided at ${delegation.decidedAt}, after this decision`;
+  }
+  if ('validUntil' in grants && time(grants.validUntil) < decided) {
+    yield `delegation ${name} ended at ${grants.validUntil}, before this decision`;
+  }
+}
+
+/** R19: models lists actors of kind model, and an artifact produced or a decision made by an
+ * agent lists at least one. */
+function* r19Models(document: Document): Generator<Report> {
+  const by: Record<string, string> = { artifact: 'producedBy', decision: 'decidedBy' };
+  for (const entry of document.entries) {
+    const record = entry.record;
+    if (!['intent', 'artifact', 'decision'].includes(record.type)) continue;
+    for (const [index, reference] of ((record.models ?? []) as string[]).entries()) {
+      const model = document.record(reference);
+      if (model !== undefined && (model.type !== 'actor' || model.kind !== 'model')) {
+        const message = `models lists actors of kind model, not ${a(kindOf(model))}`;
+        yield report('violation', 'R19', message, `${entry.path}.models[${index}]`);
+      }
+    }
+    const name = by[record.type];
+    const actor = name !== undefined ? document.record(record[name]) : undefined;
+    if (!('models' in record) && actor?.type === 'actor' && actor.kind === 'agent') {
+      const message = `${name} is an agent, so the ${record.type} names the models it ran on`;
+      yield report('violation', 'R19', message, entry.path);
+    }
+  }
+}
+
 const RECORD_RULES: Rule[] = [r17Digests]; // also for a single record
 const CONTAINER_RULES: Rule[] = [
   r1Approval,
@@ -353,11 +435,39 @@ const CONTAINER_RULES: Rule[] = [
   r14FindingChain,
   r15PassportIntents,
   r16ReleaseDecision,
+  r18Delegation,
+  r19Models,
 ]; // bundles and passports only
 
 export function check(document: Document): Report[] {
   const rules = document.container ? [...RECORD_RULES, ...CONTAINER_RULES] : RECORD_RULES;
   return rules.flatMap((rule) => [...rule(document)]);
+}
+
+/** R16: the build of an approved or passed release decision that covers every subject digest, by
+ * its own digest or that of an artifact its inputs list. */
+export function releasedBuild(
+  document: Document,
+  subjects: Record<string, string>[],
+): OisRecord | undefined {
+  for (const entry of document.ofType('decision')) {
+    const decision = entry.record;
+    if (decision.gate !== 'release' || !['approved', 'passed'].includes(decision.outcome)) continue;
+    const build = document.record(decision.subject);
+    if (build?.type !== 'artifact' || build.kind !== 'build') continue;
+    const parts = ((build.inputs ?? []) as string[]).map((reference) => document.record(reference));
+    const released: Digest[] = [
+      build.digest,
+      ...parts.filter((part) => part?.type === 'artifact').map((part) => part?.digest),
+    ];
+    if (
+      subjects.length &&
+      subjects.every((subject) => released.some((digest) => equal(digest, subject)))
+    ) {
+      return build;
+    }
+  }
+  return undefined;
 }
 
 /** R12: why an artifact's context is self-declared, or undefined if it has none or it is attested:
@@ -466,6 +576,10 @@ function approvedBefore(document: Document, intent: OisRecord, moment: number): 
 
 function time(timestamp: string): number {
   return Date.parse(timestamp);
+}
+
+function a(noun: string): string {
+  return /^[aeiou]/.test(noun) ? `an ${noun}` : `a ${noun}`;
 }
 
 function kindOf(record: OisRecord): string {

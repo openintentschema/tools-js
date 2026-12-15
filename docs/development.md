@@ -32,6 +32,11 @@ The script refuses a checkout with uncommitted changes and records its commit in
 CI checks out the specification at that commit and fails if a copy differs
 (`sync-spec.ts --check`). Push the specification first, then this repository.
 
+A new draft changes the passport that the keyless fixtures sign. Until their Sigstore bundle is
+recorded again on `main` of the specification, `valid/keyless-passport.json` and
+`invalid/signature/keyless-tampered.json` are absent from the copies, and the command line test
+for keyless passports is skipped. Sync again once the specification carries the new bundle.
+
 ## Same results as the Python tools
 
 `scripts/compare.ts` runs both implementations on every fixture: `validate` must give the same

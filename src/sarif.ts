@@ -1,5 +1,6 @@
 // SARIF 2.1.0 for ois validate (GitHub code scanning, IDEs); report paths become line numbers.
 
+import { NAMES } from './profiles.ts';
 import type { Level, Result } from './report.ts';
 
 const SPEC = 'https://openintentschema.io/specification/';
@@ -22,10 +23,13 @@ const RULES: Record<string, [string, string?]> = {
   R15: ['Passport intents'],
   R16: ['Release decision'],
   R17: ['Digests'],
+  R18: ['Delegation'],
+  R19: ['Models'],
   'regulated/P1': ['Regulated profile: intents carry risk'],
   'regulated/P2': ['Regulated profile: people approve intents and releases'],
   'regulated/P3': ['Regulated profile: passports are signed'],
   'regulated/P4': ['Regulated profile: no production data in tests'],
+  'autonomy/A1': ['Autonomy profile: agents carry their level'],
 };
 const LEVELS: Record<Level, string> = { violation: 'error', warning: 'warning', info: 'note' };
 
@@ -75,11 +79,9 @@ export function lineOf(text: string, path: string): number {
 
 function rule(id: string): object {
   const [name = id, uri] = RULES[id] ?? [];
-  const help =
-    uri ??
-    (id.startsWith('regulated/')
-      ? 'https://openintentschema.io/profiles/regulated/v0.1/'
-      : `${SPEC}relationships-and-integrity-rules/`);
+  const of = id.split('/')[0]; // regulated/P1 belongs to the profile regulated/v0.2
+  const profile = Object.entries(NAMES).find(([name]) => name.split('/')[0] === of)?.[1];
+  const help = uri ?? (profile ? `${profile}/` : `${SPEC}relationships-and-integrity-rules/`);
   return { id, shortDescription: { text: name }, helpUri: help };
 }
 

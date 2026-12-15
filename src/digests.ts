@@ -16,10 +16,22 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** A statement as its criterion digest reads it: NFC, LF line ends, no white space at the end of
+ * a line, no empty lines at the start or the end. */
+export function normalForm(statement: string): string {
+  const text = statement.normalize('NFC').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  const lines = text.split('\n').map((line) => line.replace(/[ \t]+$/, ''));
+  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && !lines.at(-1)) lines.pop();
+  return lines.join('\n');
+}
+
+/** Over the criterion's own key, statement in normal form, notation, kind, target and language. */
 export function criterionSha256(criterion: Record<string, unknown>): string {
   const fields = Object.fromEntries(
     CRITERION_FIELDS.filter((k) => k in criterion).map((k) => [k, criterion[k]]),
   );
+  if (typeof fields.statement === 'string') fields.statement = normalForm(fields.statement);
   return sha256(canonical(fields));
 }
 

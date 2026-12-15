@@ -8,13 +8,13 @@ import formatsModule from 'ajv-formats';
 import type { Report } from './report.ts';
 
 export const STATEMENT_TYPE = 'https://in-toto.io/Statement/v1';
-export const PASSPORT_PREDICATE_TYPE = 'https://openintentschema.io/passport/v0.1';
+export const PASSPORT_PREDICATE_TYPE = 'https://openintentschema.io/passport/v0.2';
 export const RECORD_TYPES = ['intent', 'artifact', 'actor', 'evidence', 'decision', 'finding'];
 
 type Schema = { $id: string; $defs: Record<string, { properties?: Record<string, unknown> }> };
 
 const SCHEMA = JSON.parse(
-  readFileSync(new URL('../schema/ois-0.1.schema.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../schema/ois-0.2.schema.json', import.meta.url), 'utf8'),
 ) as Schema;
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 formatsModule.default(ajv);

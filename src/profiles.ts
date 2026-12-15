@@ -1,15 +1,20 @@
 // Profiles this validator knows (section 10.2). A profile applies when a record lists it or the
 // verifier asks for it; its rules are reported as violations under the profile's rule IDs.
 
-import type { Document } from './document.ts';
+import type { Document, OisRecord } from './document.ts';
 import type { Report } from './report.ts';
 
-export const REGULATED = 'https://openintentschema.io/profiles/regulated/v0.1';
-const NAMES: Record<string, string> = { 'regulated/v0.1': REGULATED };
+export const REGULATED = 'https://openintentschema.io/profiles/regulated/v0.2';
+export const AUTONOMY = 'https://openintentschema.io/profiles/autonomy/v0.1';
+const AUTONOMY_EXTENSION = 'io.openintentschema.autonomy';
+export const NAMES: Record<string, string> = {
+  'regulated/v0.2': REGULATED,
+  'autonomy/v0.1': AUTONOMY,
+};
 
 export class ProfileError extends Error {}
 
-/** The URI of a profile given by URI or short name, such as regulated/v0.1. */
+/** The URI of a profile given by URI or short name, such as regulated/v0.2. */
 export function resolveProfile(name: string): string {
   const uri = NAMES[name] ?? name;
   if (!Object.values(NAMES).includes(uri)) {
@@ -19,8 +24,34 @@ export function resolveProfile(name: string): string {
 }
 
 export function check(document: Document, profiles: Iterable<string> = []): Report[] {
+  const asked = new Set(profiles);
   const listed = document.entries.flatMap((entry) => (entry.record.profiles ?? []) as string[]);
-  return new Set([...profiles, ...listed]).has(REGULATED) ? regulated(document) : [];
+  return [
+    ...(asked.has(REGULATED) || listed.includes(REGULATED) ? regulated(document) : []),
+    ...autonomy(document, asked.has(AUTONOMY)),
+  ];
+}
+
+/** The autonomy level an actor carries in the profile's extension, if it is one of 0 to 3. */
+function autonomyLevel(actor: OisRecord): number | undefined {
+  const level: unknown = actor.extensions?.[AUTONOMY_EXTENSION]?.level;
+  return Number.isInteger(level) && [0, 1, 2, 3].includes(level as number)
+    ? (level as number)
+    : undefined;
+}
+
+/** A1 applies to the agents that list the profile, or to every agent when the verifier asks. */
+function autonomy(document: Document, everyAgent: boolean): Report[] {
+  const reports: Report[] = [];
+  for (const entry of document.ofType('actor')) {
+    const actor = entry.record;
+    const applies = everyAgent || ((actor.profiles ?? []) as string[]).includes(AUTONOMY);
+    if (actor.kind === 'agent' && applies && autonomyLevel(actor) === undefined) {
+      const message = `an agent carries its autonomy level, 0 to 3, in extensions.${AUTONOMY_EXTENSION}`;
+      reports.push({ level: 'violation', rule: 'autonomy/A1', message, path: entry.path });
+    }
+  }
+  return reports;
 }
 
 function regulated(document: Document): Report[] {
