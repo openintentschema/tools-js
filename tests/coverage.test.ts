@@ -361,6 +361,15 @@ test('the command line rounds to the declared precision', () => {
   assert.equal(run([written(statement)]).code, 0);
 });
 
+test('the command line does not round a declared value to fewer than two decimals', () => {
+  for (const declared of [0.0, 0.3, 1, 0.34]) {
+    const statement = passport();
+    delete statement.predicate.scope; // computed: 0.3333
+    statement.predicate.assessments[0].value = declared;
+    assert.equal(run([written(statement)]).code, 1, String(declared));
+  }
+});
+
 function writtenRecords(items: OisRecord[]): string {
   const directory = join(mkdtempSync(join(tmpdir(), 'ois-records-')), '.ois');
   mkdirSync(directory);
