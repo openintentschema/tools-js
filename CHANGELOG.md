@@ -5,6 +5,8 @@ change behaviour.
 
 ## Unreleased
 
+## 0.4.0
+
 - `ois coverage --min NAME=VALUE`: exit code 1 below a minimum, for a pipeline that blocks a
   release on its coverage.
 - `ois coverage --per-intent`: the coverage of each intent, with the minimum applied to each of
