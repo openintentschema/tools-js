@@ -21,7 +21,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 const ROOT = resolve(import.meta.dirname, '..');
 const LOCK = join(ROOT, 'spec.lock');
 const REPOSITORY = 'https://github.com/openintentschema/openintentschema';
-const FILES: Record<string, string> = { 'schema/ois.schema.json': 'schema/ois-0.1.schema.json' };
+const FILES: Record<string, string> = { 'schema/ois.schema.json': 'schema/ois-0.2.schema.json' };
 const TREES: Record<string, string> = { examples: 'tests/examples', fixtures: 'tests/fixtures' };
 const COPIED = /\.(json|pub)$/; // documents and the fixtures' public test keys
 

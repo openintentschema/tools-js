@@ -6,11 +6,11 @@ import type { TrustMaterial } from '@sigstore/verify';
 import { equal } from './digests.ts';
 import { Document, NOBODY, type OisRecord, type Signers, split } from './document.ts';
 import { isSigstoreBundle, openSigstoreBundle } from './keyless.ts';
-import { criterion as criterionOf, selfDeclared } from './rules.ts';
+import { criterion as criterionOf, releasedBuild, selfDeclared } from './rules.ts';
 import { isObject, STATEMENT_TYPE } from './schema.ts';
 import { isEnvelope, openEnvelope, type TrustedKey } from './signing.ts';
 
-export const METHOD = 'https://openintentschema.io/methods/basic-intent-coverage/v0.1';
+export const METHOD = 'https://openintentschema.io/methods/basic-intent-coverage/v0.2';
 export const NAMES = [
   'intentCoverage',
   'intentCoverageAttested',
@@ -96,12 +96,11 @@ export function passportCoverage(
     throw new CoverageError('not a passport: expected an in-toto Statement');
   }
   const predicate = statement.predicate as OisRecord;
-  const subject = Array.isArray(statement.subject) ? statement.subject : [];
-  const subjects = subject.filter(isObject).map((s) => s.digest as Record<string, string>);
-  const build = releaseSubject(documentOf(predicate.records), subjects);
+  const { subjects } = Document.of(statement as OisRecord);
+  const build = releasedBuild(documentOf(predicate.records), subjects);
   if (build === undefined) {
     throw new CoverageError(
-      'no release decision approves a build whose digest matches the statement subject (R16)',
+      'no release decision approves a build that covers every subject of the statement (R16)',
     );
   }
   return coverage(predicate.records, {
@@ -110,26 +109,6 @@ export function passportCoverage(
     ...(predicate.scope ? { scope: predicate.scope } : {}),
     signers,
   });
-}
-
-/** The build artifact of an approved or passed release decision that matches a subject. */
-export function releaseSubject(
-  document: Document,
-  subjects: Record<string, string>[],
-): OisRecord | undefined {
-  for (const entry of document.ofType('decision')) {
-    const decision = entry.record;
-    if (decision.gate !== 'release' || !['approved', 'passed'].includes(decision.outcome)) continue;
-    const build = document.record(decision.subject);
-    if (
-      build?.type === 'artifact' &&
-      build.kind === 'build' &&
-      subjects.some((s) => isObject(s) && equal(build.digest, s))
-    ) {
-      return build;
-    }
-  }
-  return undefined;
 }
 
 /** Coverage of the listed intent versions for the release subject (an artifact id); `signers`
@@ -255,35 +234,70 @@ function reason(
     return `observed at ${evidence.observedAt}, not after its subject was created at ${produced.createdAt}`;
   }
   const target = required.target;
-  if (target !== undefined && !meets(evidence.measures ?? [], target)) {
-    return `no measure ${target.metric} ${target.operator} ${target.value}`;
-  }
+  if (target !== undefined && !meets(evidence, target)) return `no measure ${wanted(target)}`;
   return undefined;
 }
 
-function meets(measures: OisRecord[], target: OisRecord): boolean {
+/** A target with its conditions, as a reason names it. */
+function wanted(target: OisRecord): string {
+  const parts = [target.metric, target.statistic, target.operator, String(target.value)];
+  if ('window' in target) parts.push(`over ${target.window} or longer`);
+  if ('environment' in target) parts.push(`in ${target.environment}`);
+  return parts.filter(Boolean).join(' ');
+}
+
+/** A measure of the target's metric satisfies its value and states the statistic, a window at
+ * least as long and, on the evidence, the environment the target states. */
+function meets(evidence: OisRecord, target: OisRecord): boolean {
+  if ('environment' in target && evidence.environment !== target.environment) return false;
   const compare = OPERATORS[target.operator];
-  return measures.some(
+  return ((evidence.measures ?? []) as OisRecord[]).some(
     (m) =>
       m.name === target.metric &&
       typeof m.value === 'number' &&
-      compare?.(m.value, target.value) === true,
+      compare?.(m.value, target.value) === true &&
+      (!('statistic' in target) || m.statistic === target.statistic) &&
+      (!('window' in target) ||
+        ('window' in m && windowSeconds(m.window) >= windowSeconds(target.window))),
   );
 }
 
-/** At least one producer is human, or both are agents whose models share no provider and name. */
+const WINDOW = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/;
+
+/** The length of a window (section 4.2): a week is 7 days, a day 24 hours. */
+export function windowSeconds(window: string): number {
+  const match = WINDOW.exec(window);
+  if (match === null) {
+    throw new CoverageError(
+      `not a window: ${window}; expected weeks, or days and time, such as P2W or PT10M`,
+    );
+  }
+  const [weeks = 0, days = 0, hours = 0, minutes = 0, seconds = 0] = match
+    .slice(1)
+    .map((part) => Number(part ?? 0));
+  return (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds;
+}
+
+/** Both artifacts list models and share none by operator and name, or one lists none and was
+ * produced by a human. */
 function isDiverse(document: Document, test: OisRecord, subject: OisRecord): boolean {
-  const [first, second] = [test, subject].map((r) => document.record(r.producedBy ?? ''));
-  if (first?.type !== 'actor' || second?.type !== 'actor') return false;
-  if (first.kind === 'human' || second.kind === 'human') return true;
-  if (first.kind !== 'agent' || second.kind !== 'agent') return false;
-  return !models(first).some((a) =>
-    models(second).some((b) => a.provider === b.provider && a.name === b.name),
+  const [first = [], second = []] = [test, subject].map((artifact) => models(document, artifact));
+  if (first.length && second.length) {
+    return !first.some((a) => second.some((b) => a.operator === b.operator && a.name === b.name));
+  }
+  return (
+    (!first.length && byHuman(document, test)) || (!second.length && byHuman(document, subject))
   );
 }
 
-function models(agent: OisRecord): OisRecord[] {
-  return Array.isArray(agent.model) ? agent.model : [agent.model];
+/** The model actors an artifact lists; an entry that does not resolve stands for itself. */
+function models(document: Document, artifact: OisRecord): OisRecord[] {
+  return ((artifact.models ?? []) as string[]).map((r) => document.record(r) ?? { name: r });
+}
+
+function byHuman(document: Document, artifact: OisRecord): boolean {
+  const producer = document.record(artifact.producedBy ?? '');
+  return producer?.type === 'actor' && producer.kind === 'human';
 }
 
 function documentOf(records: OisRecord[], signers: Signers = NOBODY): Document {

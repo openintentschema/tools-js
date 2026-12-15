@@ -5,7 +5,7 @@ export type Level = 'violation' | 'warning' | 'info';
 
 export interface Report {
   level: Level;
-  rule: string; // "schema", "signature", R1 to R17, or a profile rule such as regulated/P1
+  rule: string; // "schema", "signature", R1 to R19, or a profile rule such as regulated/P1
   message: string;
   path: string; // JSONPath into the input document
 }

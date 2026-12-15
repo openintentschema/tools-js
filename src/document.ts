@@ -8,11 +8,11 @@ import { STATEMENT_TYPE } from './schema.ts';
 export type OisRecord = Record<string, any>;
 
 const REFERENCE_FIELDS: Record<string, string[]> = {
-  intent: ['producedBy', 'supersedes'],
-  artifact: ['producedBy', 'inputs', 'context', 'contextRecordedBy'],
+  intent: ['producedBy', 'models', 'supersedes'],
+  artifact: ['producedBy', 'models', 'inputs', 'context', 'contextRecordedBy'],
   actor: [],
   evidence: ['criterion', 'test', 'subject', 'inputs', 'recordedBy'],
-  decision: ['subject', 'decidedBy', 'evidence'],
+  decision: ['subject', 'decidedBy', 'models', 'authority', 'evidence'],
   finding: ['criterion', 'intent', 'subject', 'reportedBy', 'resolvedBy', 'supersedes'],
 };
 const PASSPORT_REFERENCE_FIELDS = ['intents', 'scope', 'issuedBy'];
@@ -60,7 +60,7 @@ export class Document {
   readonly entries: Entry[];
   readonly container: boolean; // false for a single record: no rules across records apply
   readonly passport: OisRecord | undefined; // the predicate, for passports
-  readonly subjects: Record<string, string>[]; // statement subject digests
+  readonly subjects: Record<string, string>[]; // statement subject digests, {} without one
   readonly signers: Signers;
   readonly enveloped: boolean; // in a DSSE envelope or Sigstore bundle with a signature
   private readonly byId = new Map<string, Entry[]>();
@@ -92,11 +92,11 @@ export class Document {
     if (document._type === STATEMENT_TYPE) {
       // Appendix B covers only the predicate, so the statement's subject is read defensively.
       const subject: unknown = document.subject;
-      const subjects = (Array.isArray(subject) ? subject : [])
-        .filter(
-          (s) => s !== null && typeof s === 'object' && s.digest && typeof s.digest === 'object',
-        )
-        .map((s) => s.digest as Record<string, string>);
+      const subjects = (Array.isArray(subject) ? subject : []).map((s) =>
+        s !== null && typeof s === 'object' && s.digest && typeof s.digest === 'object'
+          ? (s.digest as Record<string, string>)
+          : {},
+      );
       return new Document(entries(document.predicate.records, '$.predicate.records'), {
         passport: document.predicate,
         subjects,

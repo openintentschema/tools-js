@@ -39,7 +39,8 @@ options:
   --trusted-root FILE   Sigstore trusted root (JSON, or JSON lines from gh
                         attestation trusted-root)
   --profile PROFILE     also check this profile, by URI or name
-                        (regulated/v0.1); records may list it too
+                        (regulated/v0.2, autonomy/v0.1); records may list it
+                        too
 `;
 
 export function main(argv: string[], io: Io): number {

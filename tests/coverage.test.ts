@@ -6,7 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { CoverageError, coverage, METHOD, passportCoverage, round } from '../src/coverage.ts';
+import {
+  CoverageError,
+  coverage,
+  METHOD,
+  passportCoverage,
+  round,
+  windowSeconds,
+} from '../src/coverage.ts';
 import { criterionSha256, intentSha256 } from '../src/digests.ts';
 import type { OisRecord } from '../src/document.ts';
 import { main, VERSION } from '../src/main.ts';
@@ -98,7 +105,7 @@ test('evidence without subject, and revoked evidence', () => {
   assert.deepEqual(reasons(items, 'AC-2'), ['no subject']);
   const revoked = records();
   revoked.push({
-    ois: '0.1',
+    ois: '0.2',
     type: 'decision',
     id: `${NS}/decisions/DEC-90`,
     createdAt: '2026-10-21T08:00:00Z',
@@ -133,18 +140,120 @@ for (const [measures, covered] of [
   });
 }
 
-test('diverse producers', () => {
-  const same = records();
-  byId(same, `${NS}/actors/qe-agent`).model = {
-    provider: 'ExampleAI',
-    name: 'model-a',
-    version: '2026-10',
+const CONDITIONS = { statistic: 'p95', window: 'PT10M', environment: 'production' };
+
+/** Evidence for NFR-1 whose target states the given conditions. */
+function conditional(target: OisRecord, measure: OisRecord, environment?: string) {
+  const items = records();
+  const nfr: OisRecord = {
+    ...structuredClone(byId(items, EVIDENCE)),
+    id: `${NS}/evidence/EV-9030`,
   };
-  assert.equal(values(same, { scope: SCOPE }).intentCoverageDiverse, 0);
-  const human = records();
-  byId(human, `${NS}/artifacts/ART-304`).producedBy = `${NS}/actors/qe-2c9d`;
-  byId(human, `${NS}/actors/qe-agent`).model = byId(human, `${NS}/actors/dev-agent`).model;
-  assert.equal(values(human, { scope: SCOPE }).intentCoverageDiverse, 0.5);
+  const measures = [{ name: 'responseTimeP95', value: 420, unit: 'ms', ...measure }];
+  Object.assign(nfr, { criterion: `${INTENT}#NFR-1`, measures });
+  if (environment !== undefined) nfr.environment = environment;
+  items.push(nfr);
+  const intent = items.find((r) => r.type === 'intent') as OisRecord;
+  Object.assign(intent.criteria.find((c: OisRecord) => c.key === 'NFR-1').target, target);
+  const result = coverage(items, { subject: BUILD, intents: [INTENT] });
+  return result.criteria.find((c) => c.reference.endsWith('#NFR-1'));
+}
+
+for (const [measure, environment, covered] of [
+  [{ statistic: 'p95', window: 'PT10M' }, 'production', true],
+  [{ statistic: 'p95', window: 'PT15M' }, 'production', true], // a longer window
+  [{ statistic: 'p95', window: 'PT600S' }, 'production', true], // the same length
+  [{ statistic: 'p95', window: 'P1D' }, 'production', true],
+  [{ statistic: 'p95', window: 'P1W' }, 'production', true],
+  [{ statistic: 'p95', window: 'PT9M59S' }, 'production', false],
+  [{ statistic: 'p99', window: 'PT10M' }, 'production', false],
+  [{ window: 'PT10M' }, 'production', false], // no statistic stated
+  [{ statistic: 'p95' }, 'production', false], // no window stated
+  [{ statistic: 'p95', window: 'PT10M' }, 'staging', false],
+  [{ statistic: 'p95', window: 'PT10M' }, undefined, false], // no environment stated
+] as const) {
+  test(`the conditions of a target must hold: ${JSON.stringify(measure)} in ${environment}`, () => {
+    const nfr = conditional(CONDITIONS, measure, environment);
+    assert.equal(nfr?.covered, covered);
+    if (!covered) {
+      const expected = 'no measure responseTimeP95 p95 lte 500 over PT10M or longer in production';
+      assert.equal(nfr?.reasons[0]?.[1], expected);
+    }
+  });
+}
+
+test('a target without conditions accepts any measure of its name', () => {
+  assert.equal(conditional({}, { statistic: 'p50', window: 'PT1S' }, 'staging')?.covered, true);
+});
+
+test('the length of a window', () => {
+  for (const [window, seconds] of [
+    ['PT30S', 30],
+    ['PT10M', 600],
+    ['PT1H30M', 5400],
+    ['P1D', 86400],
+    ['P1DT12H', 129600],
+    ['P2W', 1209600],
+    ['P0D', 0],
+  ] as const) {
+    assert.equal(windowSeconds(window), seconds);
+  }
+  assert.throws(() => windowSeconds('P1M'), /not a window: P1M; expected weeks, or days and time/);
+});
+
+const TEST = `${NS}/artifacts/ART-304`;
+const CODE = `${NS}/artifacts/ART-302`;
+const MODEL_A = `${NS}/actors/model-a@2026-09`;
+const HUMAN = `${NS}/actors/qe-2c9d`;
+const diverse = (items: OisRecord[]) => values(items, { scope: SCOPE }).intentCoverageDiverse;
+
+test('artifacts made with the same model are not diverse', () => {
+  const items = records();
+  byId(items, TEST).models = [MODEL_A];
+  assert.equal(diverse(items), 0);
+});
+
+test('another version of the same model is not diverse', () => {
+  const items = records();
+  items.push({ ...structuredClone(byId(items, `${NS}/actors/model-a`)), version: '2026-10' });
+  byId(items, TEST).models = [`${NS}/actors/model-a@2026-10`];
+  assert.equal(diverse(items), 0);
+});
+
+test('one shared model among several is not diverse', () => {
+  const items = records();
+  byId(items, TEST).models.push(MODEL_A);
+  assert.equal(diverse(items), 0);
+});
+
+test('a human who lists no model is diverse', () => {
+  const items = records();
+  byId(items, TEST).producedBy = HUMAN;
+  delete byId(items, TEST).models;
+  assert.equal(diverse(items), 0.5);
+});
+
+test('a human who used the same model is not diverse', () => {
+  const items = records();
+  Object.assign(byId(items, TEST), { producedBy: HUMAN, models: [MODEL_A] });
+  assert.equal(diverse(items), 0);
+});
+
+test('a tool that lists no model is not diverse', () => {
+  const items = records();
+  byId(items, TEST).producedBy = `${NS}/actors/ci-recorder@1.2`;
+  delete byId(items, TEST).models;
+  assert.equal(diverse(items), 0);
+});
+
+test('a release of several builds counts evidence for what the decided build lists', () => {
+  const statement = load('valid/passport-several-builds.json');
+  const ac2 = () => passportCoverage(statement).criteria.find((c) => c.reference.endsWith('#AC-2'));
+  assert.deepEqual(ac2()?.reasons, [
+    [EVIDENCE, `subject ${CODE} is neither the release subject nor one of its inputs`],
+  ]);
+  byId(statement.predicate.records, BUILD).inputs.push(CODE);
+  assert.deepEqual(ac2()?.counted, [EVIDENCE]);
 });
 
 const OTHER = `${NS}/intents/INT-143@1`;

@@ -24,9 +24,9 @@ differ, rules, levels and paths may not.
 | `report.ts` | levels, reports, results |
 | `schema.ts` | Appendix B check of a record, a bundle or a passport statement |
 | `document.ts` | the records of the input with their JSONPaths, reference resolution, signers |
-| `digests.ts` | RFC 8785 canonical JSON and the criterion and intent digests |
+| `digests.ts` | RFC 8785 canonical JSON, the normal form of a statement, the criterion and intent digests |
 | `rules.ts` | one function per integrity rule, in rule order |
-| `profiles.ts` | the profile `regulated/v0.1` |
+| `profiles.ts` | the profiles `regulated/v0.2` and `autonomy/v0.1` |
 | `signing.ts` | DSSE envelopes, key ids and trusted keys |
 | `keyless.ts` | Sigstore bundles, verified offline with `@sigstore/verify` against trusted roots |
 | `validator.ts` | `validate()`: signatures, schema, rules |
@@ -54,6 +54,17 @@ differ, rules, levels and paths may not.
 - **A minimum per intent.** With `--per-intent`, `--min` is checked for each intent and not again
   for all criteria together: each value is a ratio of sums over the intents, so it lies between
   their lowest and highest value. The check sets the exit code and writes nothing.
+- **One specification version.** A release checks the version it was built for, 0.2 since
+  draft 6, and rejects records of another: section 7 counts each minor version of 0.x as its own
+  major version. Records of v0.1 are checked with versions up to 0.4.
+- **One function for the released build.** `releasedBuild` in `rules.ts` finds the build whose
+  release decision covers every statement subject, by its own digest or that of a direct input;
+  R16 and the coverage of a passport both use it.
+- **Grants are compared as written.** `grants.subjects` and `grants.models` of a delegation are
+  not references: R18 compares them with the decision's `subject` and `models` as strings, and
+  R10 does not ask for the records they name.
+- **Diverse coverage reads artifacts.** The models of the test and of the subject are compared by
+  `operator` and `name`; when one of the two lists none, it must come from a human.
 - **JSON only.** Records are read from JSON; authored YAML drafts never count for coverage, and
   reading YAML exactly as section 7 requires is left to the Python tools.
 - **No network access.** Trusted keys and roots are files the verifier chooses.

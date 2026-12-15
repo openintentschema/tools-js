@@ -94,7 +94,7 @@ function recordsOf(document: unknown): OisRecord[] {
     if (!('criteria' in opened)) {
       throw new CollectError(`not an OIS record: ${opened.id ?? 'no id'} has no type`);
     }
-    return [{ ois: '0.1', type: 'intent', ...opened }]; // an authored intent (section 7)
+    return [{ ois: '0.2', type: 'intent', ...opened }]; // an authored intent (section 7)
   }
   return [opened];
 }

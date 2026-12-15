@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -51,9 +51,15 @@ test('json output', () => {
   );
 });
 
-test('signed passports with trusted keys and roots', () => {
+test('signed passports with trusted keys', () => {
   const keys = ['--trusted-key', fixture('keys')];
   assert.equal(run(['validate', ...keys, fixture('valid/signed-passport.json')]).code, 0);
+});
+
+// Absent while the Sigstore bundle of a new draft is not recorded yet (fixtures/README.md).
+const KEYLESS = existsSync(fixture('valid/keyless-passport.json'));
+
+test('keyless passports with trusted roots', { skip: !KEYLESS }, () => {
   const roots = ['--trusted-root', fixture('keys/sigstore-public-good.trusted_root.json')];
   const keyless = run(['validate', ...roots, fixture('valid/keyless-passport.json')]);
   assert.equal(keyless.out, `${fixture('valid/keyless-passport.json')}: conforms\n`);
@@ -71,12 +77,47 @@ test('a key id given with the key', () => {
 test('profiles by name', () => {
   const passport = fixture('valid/passport.json');
   assert.equal(run(['validate', passport]).code, 0);
-  const regulated = run(['validate', '--profile', 'regulated/v0.1', passport]);
+  const regulated = run(['validate', '--profile', 'regulated/v0.2', passport]);
   assert.equal(regulated.code, 1);
   assert.match(regulated.out, /\[regulated\/P3\]/);
   const unknown = run(['validate', '--profile', 'banking/v9', passport]);
   assert.equal(unknown.code, 2);
-  assert.match(unknown.err, /unknown profile 'banking\/v9'; known: regulated\/v0\.1/);
+  assert.match(
+    unknown.err,
+    /unknown profile 'banking\/v9'; known: regulated\/v0\.2, autonomy\/v0\.1/,
+  );
+  assert.equal(run(['validate', '--profile', 'regulated/v0.1', passport]).code, 2);
+});
+
+test('the autonomy profile asks every agent when the verifier names it', () => {
+  const bundle = fixture('valid/bundle.json'); // its agents list no profile
+  assert.equal(run(['validate', bundle]).code, 0);
+  const asked = run(['validate', '--profile', 'autonomy/v0.1', bundle]);
+  assert.equal(asked.code, 1);
+  assert.match(asked.out, /violation \[autonomy\/A1\] \$\.records\[\d+\]: an agent carries/);
+  const levelled = fixture('valid/autonomy-actor.json');
+  assert.equal(run(['validate', '--profile', 'autonomy/v0.1', levelled]).code, 0);
+});
+
+test('sarif describes the rules of draft 6 and links each profile', () => {
+  const rules = (path: string, ...options: string[]) =>
+    JSON.parse(run(['validate', '--format', 'sarif', ...options, fixture(path)]).out).runs[0].tool
+      .driver.rules as { id: string; shortDescription: { text: string }; helpUri: string }[];
+  assert.deepEqual(rules('invalid/autonomy/A1/agent-without-level.json'), [
+    {
+      id: 'autonomy/A1',
+      shortDescription: { text: 'Autonomy profile: agents carry their level' },
+      helpUri: 'https://openintentschema.io/profiles/autonomy/v0.1/',
+    },
+  ]);
+  const p2 = rules('invalid/regulated/P2/agent-approves-release.json');
+  assert.equal(
+    p2.find((r) => r.id === 'regulated/P2')?.helpUri,
+    'https://openintentschema.io/profiles/regulated/v0.2/',
+  );
+  const names = (path: string) => rules(path).map((r) => r.shortDescription.text);
+  assert.ok(names('invalid/R18/gate-not-granted.json').includes('Delegation'));
+  assert.ok(names('invalid/R19/agent-artifact-without-models.json').includes('Models'));
 });
 
 test('stdin and invalid JSON', () => {

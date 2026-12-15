@@ -6,9 +6,10 @@
 The validator of the [Open Intent Schema (OIS)](https://openintentschema.io) for Node.js, the
 open data standard that links what was required to what was built and to the evidence in
 between. It checks records, bundles and Quality Passports against the specification: the JSON
-Schema of Appendix B, the integrity rules R1 to R5 and R8 to R17, the profile `regulated/v0.1`,
-DSSE signatures and keyless Sigstore signatures. And it recomputes the intent coverage a passport
-declares.
+Schema of Appendix B, the integrity rules R1 to R5 and R8 to R19, the profiles `regulated/v0.2`
+and `autonomy/v0.1`, DSSE signatures and keyless Sigstore signatures. And it recomputes the intent
+coverage a passport declares. It targets specification v0.2 (working draft 6); records of v0.1
+are checked by versions up to 0.4.
 
 It is the second implementation of the validator, next to the Python
 [`ois-tools`](https://github.com/openintentschema/tools), and passes the same conformance
@@ -40,7 +41,7 @@ the project. How to check where a download was built:
 ois validate bundle.json passport.json
 ois validate passport.dsse.json --trusted-key keys/
 ois validate passport.sigstore.json --trusted-root trusted_root.json
-ois validate passport.json --profile regulated/v0.1
+ois validate passport.json --profile regulated/v0.2
 ois validate passport.json --format sarif > ois.sarif
 ```
 
@@ -49,7 +50,7 @@ ois validate passport.json --format sarif > ois.sarif
 | `--format` | `text` (default), `json`, or `sarif` for GitHub code scanning and IDEs |
 | `--trusted-key` | a PEM public key, a directory of `*.pub` files, or `KEYID=FILE`; repeatable |
 | `--trusted-root` | a Sigstore trusted root, or JSON lines as `gh attestation trusted-root` writes them; repeatable |
-| `--profile` | also check a profile, by URI or name (`regulated/v0.1`); records may list it too |
+| `--profile` | also check a profile, by URI or name (`regulated/v0.2`, `autonomy/v0.1`); records may list it too; repeatable |
 
 Exit code 0 means every file conforms (warnings and info allowed), 1 a violation, 2 that an
 argument or file could not be read. Rules, levels, paths, exit codes and formats are the same as
@@ -93,7 +94,8 @@ intentCoverageDiverse 0.5
 ```
 
 Intent coverage follows the reference method of Appendix D, with its attested, weighted and
-diverse variants. `--intent` and `--scope` choose what counts for records; a passport names its
+diverse variants. Evidence for a criterion with a target counts only under the target's
+conditions: the same statistic, a window at least as long and the same environment. `--intent` and `--scope` choose what counts for records; a passport names its
 own. Records are read from JSON files and directories; YAML drafts are read by the Python tools.
 
 `--min NAME=VALUE` makes a pipeline job fail below a minimum, a share from 0 to 1; repeat it for
