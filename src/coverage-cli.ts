@@ -265,11 +265,13 @@ function show(result: Coverage): string {
   return out;
 }
 
-/** Equal at the precision the passport declares: 0.33 agrees with 0.3333. */
+/** Equal at the precision the passport declares, two to four decimals: 0.33 agrees with
+ * 0.3333, 0.3 and 0 do not. */
 function agrees(declared: unknown, computed: number): boolean {
   if (typeof declared !== 'number') return false;
   const text = number(declared);
-  const decimals = text.includes('e') ? 4 : (text.split('.')[1] ?? '').replace(/0+$/, '').length;
+  const written = text.includes('e') ? 4 : (text.split('.')[1] ?? '').replace(/0+$/, '').length;
+  const decimals = Math.min(4, Math.max(2, written));
   return round(computed, decimals) === round(declared, decimals);
 }
 

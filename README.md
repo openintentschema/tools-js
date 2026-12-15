@@ -104,7 +104,7 @@ minimum to each of them instead of to all criteria together. The command records
 without criteria in scope a minimum is not met.
 
 Exit code 1 means a declared value differs from the computed one, at the precision the passport
-declares, or a value is below its minimum; 2 that a file could not be read, the release subject
+declares but at no fewer than two decimals, or a value is below its minimum; 2 that a file could not be read, the release subject
 is missing or a minimum is malformed. The output is the same as that of the Python
 `ois coverage`.
 

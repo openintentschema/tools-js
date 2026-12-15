@@ -5,6 +5,10 @@ change behaviour.
 
 ## Unreleased
 
+- `ois coverage`: a declared value is compared at two decimals or more. Before, a value written
+  without decimals was compared after rounding to a whole number, so a passport that declared
+  `intentCoverage` 1.0 agreed with a computed 0.6, and 0.0 with 0.4.
+
 ## 0.5.0
 
 Draft 6 of the specification, which is version 0.2: records carry `"ois": "0.2"`, and the
