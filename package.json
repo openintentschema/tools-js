@@ -3,9 +3,17 @@
   "version": "0.4.0",
   "description": "Reference tools for the Open Intent Schema (OIS) in JavaScript: validate records, bundles and Quality Passports and recompute their intent coverage.",
   "license": "Apache-2.0",
+  "author": {
+    "name": "Open Intent Schema editors",
+    "email": "editors@openintentschema.io",
+    "url": "https://openintentschema.io"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/openintentschema/tools-js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/openintentschema/tools-js/issues"
   },
   "homepage": "https://openintentschema.io/develop/tools/",
   "keywords": [

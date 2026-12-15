@@ -12,6 +12,7 @@ change behaviour.
 - `ois coverage --per-intent`: the coverage of each intent, with the minimum applied to each of
   them.
 - `perIntent()` on the coverage a library call returns.
+- The package names the editors as author, with a contact address, and where to report issues.
 
 ## 0.3.0
 
