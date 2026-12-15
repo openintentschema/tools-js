@@ -51,6 +51,9 @@ differ, rules, levels and paths may not.
 - **Coverage rounds like Python.** Values are rounded to four decimals, half to even on exact
   ties, and printed as Python prints floats, so declared values written by either implementation
   are checked alike.
+- **A minimum per intent.** With `--per-intent`, `--min` is checked for each intent and not again
+  for all criteria together: each value is a ratio of sums over the intents, so it lies between
+  their lowest and highest value. The check sets the exit code and writes nothing.
 - **JSON only.** Records are read from JSON; authored YAML drafts never count for coverage, and
   reading YAML exactly as section 7 requires is left to the Python tools.
 - **No network access.** Trusted keys and roots are files the verifier chooses.

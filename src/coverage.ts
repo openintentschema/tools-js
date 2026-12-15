@@ -11,7 +11,7 @@ import { isObject, STATEMENT_TYPE } from './schema.ts';
 import { isEnvelope, openEnvelope, type TrustedKey } from './signing.ts';
 
 export const METHOD = 'https://openintentschema.io/methods/basic-intent-coverage/v0.1';
-const NAMES = [
+export const NAMES = [
   'intentCoverage',
   'intentCoverageAttested',
   'intentCoverageWeighted',
@@ -29,6 +29,7 @@ export const OPERATORS: Record<string, (a: number, b: number) => boolean> = {
 export class CoverageError extends Error {}
 
 export interface Criterion {
+  intent: string; // <intent>@<version>
   reference: string; // <intent>@<version>#<key>
   statement: string;
   weight: number;
@@ -65,6 +66,15 @@ export class Coverage {
       share((c) => c.diverse.length > 0),
     ];
     return NAMES.map((name, i) => ({ name, value: round(fractions[i] ?? 0), method: METHOD }));
+  }
+
+  /** The criteria of each intent version on their own, in the order listed. */
+  perIntent(): Map<string, Coverage> {
+    const grouped = new Map<string, Criterion[]>();
+    for (const criterion of this.criteria) {
+      grouped.set(criterion.intent, [...(grouped.get(criterion.intent) ?? []), criterion]);
+    }
+    return new Map([...grouped].map(([intent, criteria]) => [intent, new Coverage(criteria)]));
   }
 }
 
@@ -187,6 +197,7 @@ function criterionCoverage(
       diverse.push(evidence.id);
   }
   return {
+    intent: `${intent.id}@${intent.version}`,
     reference: `${intent.id}@${intent.version}#${required.key}`,
     statement: required.statement,
     weight: WEIGHTS[required.criticality ?? ''] ?? 1,

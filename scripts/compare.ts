@@ -5,8 +5,8 @@
 //
 // validate: per file the same (rule, level, path) reports, and the same message for the
 // integrity and profile rules; schema and Sigstore library messages are worded differently.
-// coverage: the same output, error output and exit code; for passports also with trust and as
-// Markdown.
+// coverage: the same output, error output and exit code; for passports also with trust, as
+// Markdown, and per intent with a minimum.
 
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -17,6 +17,7 @@ import { main, VERSION } from '../src/main.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const FIXTURES = join('tests', 'fixtures');
+const MINIMUM = ['--min', 'intentCoverage=1', '--min', 'intentCoverageAttested=0.5'];
 const TRUST = [
   '--trusted-key',
   join(FIXTURES, 'keys'),
@@ -115,7 +116,14 @@ const passport = (file: string) =>
   /"(_type|payloadType|mediaType)"/.test(readFileSync(join(ROOT, file), 'utf8'));
 const calls = files.flatMap((file) =>
   (passport(file)
-    ? [[], TRUST, ['--format', 'markdown'], [...TRUST, '--format', 'markdown']]
+    ? [
+        [],
+        TRUST,
+        ['--format', 'markdown'],
+        [...TRUST, '--format', 'markdown'],
+        [...MINIMUM, '--per-intent'],
+        [...MINIMUM, '--per-intent', '--format', 'markdown'],
+      ]
     : [[]]
   ).map((extra) => ['coverage', file, ...extra]),
 );

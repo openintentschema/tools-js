@@ -5,6 +5,12 @@ change behaviour.
 
 ## Unreleased
 
+- `ois coverage --min NAME=VALUE`: exit code 1 below a minimum, for a pipeline that blocks a
+  release on its coverage.
+- `ois coverage --per-intent`: the coverage of each intent, with the minimum applied to each of
+  them.
+- `perIntent()` on the coverage a library call returns.
+
 ## 0.3.0
 
 - Draft 5 of the specification: the passport predicate type, the schema `$id` and the coverage

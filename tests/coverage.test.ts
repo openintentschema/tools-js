@@ -147,7 +147,10 @@ test('diverse producers', () => {
   assert.equal(values(human, { scope: SCOPE }).intentCoverageDiverse, 0.5);
 });
 
-test('several intents are counted together', () => {
+const OTHER = `${NS}/intents/INT-143@1`;
+
+/** The worked example and a second intent, INT-143, with one criterion and no evidence. */
+function twoIntents(): OisRecord[] {
   const items = records();
   const other = structuredClone(items.find((r) => r.type === 'intent') as OisRecord);
   other.id = `${NS}/intents/INT-143`;
@@ -155,9 +158,25 @@ test('several intents are counted together', () => {
   for (const c of other.criteria) c.digest = { sha256: criterionSha256(c) };
   other.digest = { sha256: intentSha256(other) };
   items.push(other);
-  const result = coverage(items, { subject: BUILD, intents: [INTENT, `${NS}/intents/INT-143@1`] });
+  return items;
+}
+
+test('several intents are counted together', () => {
+  const result = coverage(twoIntents(), { subject: BUILD, intents: [INTENT, OTHER] });
   assert.equal(result.criteria.length, 4);
   assert.equal(result.measurements()[0]?.value, 0.25);
+});
+
+test('coverage per intent', () => {
+  const result = coverage(twoIntents(), { subject: BUILD, intents: [INTENT, OTHER] });
+  const each = [...result.perIntent()].map(([intent, part]) => [
+    intent,
+    part.measurements()[0]?.value,
+  ]);
+  assert.deepEqual(each, [
+    [INTENT, 0.3333],
+    [OTHER, 0],
+  ]);
 });
 
 test('the release subject is needed', () => {
@@ -233,12 +252,17 @@ test('the command line rounds to the declared precision', () => {
   assert.equal(run([written(statement)]).code, 0);
 });
 
-test('the command line on records before the passport', () => {
+function writtenRecords(items: OisRecord[]): string {
   const directory = join(mkdtempSync(join(tmpdir(), 'ois-records-')), '.ois');
   mkdirSync(directory);
-  records().forEach((record, index) => {
+  items.forEach((record, index) => {
     writeFileSync(join(directory, `${index}.ois.json`), JSON.stringify(record));
   });
+  return directory;
+}
+
+test('the command line on records before the passport', () => {
+  const directory = writtenRecords(records());
   const scoped = run([directory, '--build', BUILD, '--scope', `${INTENT}#AC-2`]);
   assert.equal(scoped.code, 0);
   assert.match(scoped.out, /intentCoverage 1\.0/);
@@ -256,4 +280,106 @@ test('the command line writes markdown', () => {
     out.includes('| `INT-142@1#AC-2` | WHEN an address cannot be assigned to a canton, THE portal'),
   );
   assert.ok(out.includes('… | covered | `EV-9021` |'));
+});
+
+// --- a minimum, and coverage per intent ---
+
+const PASSPORT = join(FIXTURES, 'valid/passport.json');
+
+test('the command line passes at the minimum', () => {
+  assert.deepEqual(
+    { ...run([PASSPORT, '--min', 'intentCoverage=0.5']), out: '' },
+    { code: 0, out: '', err: '' },
+  );
+});
+
+test('the command line fails below a minimum', () => {
+  const { code, err } = run([
+    PASSPORT,
+    ...['--min', 'intentCoverage=0.8', '--min', 'intentCoverageAttested=0.5'],
+  ]);
+  assert.equal(code, 1);
+  assert.equal(
+    err,
+    'ois coverage: intentCoverage 0.5 is below the minimum 0.8\n' +
+      'ois coverage: intentCoverageAttested 0.0 is below the minimum 0.5\n',
+  );
+});
+
+for (const [minimum, message] of [
+  ['0.8', 'ois coverage: write a minimum as NAME=VALUE, e.g. intentCoverage=0.8: 0.8\n'],
+  [
+    'coverage=0.8',
+    'ois coverage: no measurement coverage: one of intentCoverage, intentCoverageAttested, ' +
+      'intentCoverageWeighted, intentCoverageDiverse\n',
+  ],
+  ['intentCoverage=80', 'ois coverage: a minimum is a share from 0 to 1, such as 0.8, not 80\n'],
+  [
+    'intentCoverage=high',
+    'ois coverage: a minimum is a share from 0 to 1, such as 0.8, not high\n',
+  ],
+  ['intentCoverage=nan', 'ois coverage: a minimum is a share from 0 to 1, such as 0.8, not nan\n'],
+  ['intentCoverage=', 'ois coverage: a minimum is a share from 0 to 1, such as 0.8, not \n'],
+] as const) {
+  test(`the command line refuses the malformed minimum ${minimum}`, () => {
+    assert.deepEqual(run([PASSPORT, '--min', minimum]), { code: 2, out: '', err: message });
+  });
+}
+
+test('the command line fails a minimum without criteria in scope', () => {
+  const args = [writtenRecords(records()), '--build', BUILD];
+  args.push('--scope', `${NS}/intents/INT-999@1#AC-1`);
+  assert.equal(run(args).code, 0);
+  const { code, err } = run([...args, '--min', 'intentCoverage=0.1']);
+  assert.equal(code, 1);
+  assert.equal(
+    err,
+    'ois coverage: no criteria in scope, so intentCoverage is below the minimum 0.1\n',
+  );
+});
+
+test('the command line shows coverage per intent', () => {
+  const args = [writtenRecords(twoIntents()), '--build', BUILD];
+  const { code, out } = run([...args, '--intent', INTENT, '--intent', OTHER, '--per-intent']);
+  assert.equal(code, 0);
+  assert.deepEqual(out.split('\n').slice(-7), [
+    `${INTENT}  intentCoverage 0.3333  intentCoverageAttested 0.0  ` +
+      'intentCoverageWeighted 0.375  intentCoverageDiverse 0.3333',
+    `${OTHER}  intentCoverage 0.0  intentCoverageAttested 0.0  ` +
+      'intentCoverageWeighted 0.0  intentCoverageDiverse 0.0',
+    'intentCoverage 0.25',
+    'intentCoverageAttested 0.0',
+    'intentCoverageWeighted 0.2727',
+    'intentCoverageDiverse 0.25',
+    '',
+  ]);
+});
+
+test('the command line applies a minimum to each intent', () => {
+  const args = [writtenRecords(twoIntents()), '--build', BUILD];
+  args.push('--intent', INTENT, '--intent', OTHER, '--min', 'intentCoverage=0.2');
+  assert.equal(run(args).code, 0); // 0.25 for both together
+  const { code, err } = run([...args, '--per-intent']);
+  assert.equal(code, 1);
+  assert.equal(err, `ois coverage: intentCoverage 0.0 of ${OTHER} is below the minimum 0.2\n`);
+});
+
+test('markdown shows each intent and what is below the minimum', () => {
+  const args = [writtenRecords(twoIntents()), '--build', BUILD];
+  args.push('--intent', INTENT, '--intent', OTHER, '--per-intent');
+  const { code, out } = run([...args, '--min', 'intentCoverage=0.2', '--format', 'markdown']);
+  assert.equal(code, 1);
+  assert.ok(
+    out.includes(
+      '| Intent | intentCoverage | intentCoverageAttested | intentCoverageWeighted | ' +
+        'intentCoverageDiverse |\n| --- | --- | --- | --- | --- |\n' +
+        '| `INT-142@1` | 33.33 % | 0 % | 37.5 % | 33.33 % |\n' +
+        '| `INT-143@1` | 0 % | 0 % | 0 % | 0 % |\n',
+    ),
+  );
+  assert.ok(
+    out.endsWith(
+      ' |\n\nBelow the minimum:\n\n- intentCoverage of `INT-143@1` is 0 %, the minimum is 20 %\n',
+    ),
+  );
 });

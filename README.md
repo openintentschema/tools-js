@@ -79,6 +79,7 @@ ois coverage passport.json                        # also checks the coverage the
 ois coverage passport.dsse.json --trusted-key keys/   # with the attested variant
 ois coverage .ois/ --build "$BUILD"               # before the passport: what is still missing
 ois coverage passport.json --format markdown >> "$GITHUB_STEP_SUMMARY"
+ois coverage passport.json --per-intent --min intentCoverage=0.8   # exit code 1 below the minimum
 ```
 
 ```
@@ -94,9 +95,16 @@ intentCoverageDiverse 0.5
 Intent coverage follows the reference method of Appendix D, with its attested, weighted and
 diverse variants. `--intent` and `--scope` choose what counts for records; a passport names its
 own. Records are read from JSON files and directories; YAML drafts are read by the Python tools.
+
+`--min NAME=VALUE` makes a pipeline job fail below a minimum, a share from 0 to 1; repeat it for
+several measurements. `--per-intent` also shows the coverage of each intent and applies the
+minimum to each of them instead of to all criteria together. The command records no decision;
+without criteria in scope a minimum is not met.
+
 Exit code 1 means a declared value differs from the computed one, at the precision the passport
-declares; 2 that a file could not be read or the release subject is missing. The output is the
-same as that of the Python `ois coverage`.
+declares, or a value is below its minimum; 2 that a file could not be read, the release subject
+is missing or a minimum is malformed. The output is the same as that of the Python
+`ois coverage`.
 
 ## As a library
 
@@ -111,7 +119,8 @@ if (!result.conforms) console.error(result.reports);
 
 `validate(document, { trustedKeys, trustedRoots, profiles })` returns `{ conforms, reports }`;
 `passportCoverage(passport, trustedKeys, trustedRoots)` and `coverage(records, { subject,
-intents, scope })` return the coverage per criterion and its `measurements()`.
+intents, scope })` return the coverage per criterion, its `measurements()` and, with
+`perIntent()`, the coverage of each intent.
 `loadTrustedRoots(files)` reads Sigstore trusted roots, `resolveProfile(name)` a profile URI.
 
 ## Privacy

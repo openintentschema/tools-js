@@ -1,7 +1,7 @@
 // Command line interface: ois coverage PASSPORT | ois coverage INPUT... --build REF
 //
 // Shows per criterion what counts and why other evidence does not; for a passport, checks the
-// declared coverage.
+// declared coverage; with --min, fails below a minimum.
 
 import { parseArgs } from 'node:util';
 
@@ -11,6 +11,7 @@ import {
   CoverageError,
   coverage,
   METHOD,
+  NAMES,
   passportCoverage,
   round,
 } from './coverage.ts';
@@ -20,16 +21,17 @@ import { isEnvelope, loadTrustedKeys, openEnvelope, SigningError } from './signi
 import type { Io } from './validate-cli.ts';
 
 const EXIT_OK = 0;
-const EXIT_DIFFERS = 1;
+const EXIT_FAILED = 1; // a declared value differs, or a value is below its minimum
 const EXIT_USAGE = 2;
 const FORMATS = ['text', 'markdown'];
 const USAGE = `usage: ois coverage [-h] [--build BUILD] [--intent INTENTS] [--scope SCOPE]
+                    [--min NAME=VALUE] [--per-intent]
                     [--format {text,markdown}] [--trusted-key KEY]
                     [--trusted-root FILE]
                     INPUT [INPUT ...]
 
-Intent coverage by the reference method of Appendix D, per criterion, and a
-check of the coverage a passport declares.
+Intent coverage by the reference method of Appendix D, per criterion, a check
+of the coverage a passport declares and, with --min, of a minimum.
 
 positional arguments:
   INPUT                 a passport, or record and bundle files and directories
@@ -40,6 +42,10 @@ options:
   --build BUILD         release subject for records (a passport names its own)
   --intent INTENTS      versioned intent (default: latest approved of each)
   --scope SCOPE         criterion reference in scope
+  --min NAME=VALUE      exit with 1 if the measurement is below this share,
+                        e.g. intentCoverage=0.8
+  --per-intent          also show the coverage of each intent, and apply --min
+                        to each of them
   --format {text,markdown}
                         markdown: tables for a CI job summary or a pull
                         request comment
@@ -48,6 +54,13 @@ options:
   --trusted-root FILE   Sigstore trusted root for a keyless signed passport
                         (attested coverage)
 `;
+
+interface Below {
+  name: string;
+  value?: number; // none without criteria in scope
+  intent?: string; // none for all criteria together
+  minimum: number;
+}
 
 export function main(argv: string[], io: Io): number {
   let parsed: ReturnType<typeof parse>;
@@ -72,7 +85,9 @@ export function main(argv: string[], io: Io): number {
 
   let result: Coverage;
   let declared = new Map<string, unknown>();
+  let minimums: Map<string, number>;
   try {
+    minimums = parseMinimums(values.min ?? []);
     const documents = files(positionals).map(load);
     const single = documents.length === 1 ? documents[0] : undefined;
     let statement = single;
@@ -111,10 +126,16 @@ export function main(argv: string[], io: Io): number {
     .measurements()
     .filter((m) => declared.has(m.name) && !agrees(declared.get(m.name), m.value))
     .map((m) => m.name);
+  const each = values['per-intent'] ? result.perIntent() : new Map<string, Coverage>();
+  const below = belowMinimum(result, each, minimums);
   if (format === 'markdown') {
-    io.out(markdown(result, declared, differs));
+    io.out(markdown(result, declared, differs, each, below));
   } else {
     io.out(show(result));
+    for (const [intent, part] of each) {
+      const shares = part.measurements().map((m) => `${m.name} ${number(m.value)}`);
+      io.out(`${[intent, ...shares].join('  ')}\n`);
+    }
     for (const { name, value } of result.measurements()) {
       const stated = declared.has(name) ? ` (declared ${number(declared.get(name))})` : '';
       io.out(`${name} ${number(value)}${stated}\n`);
@@ -126,7 +147,51 @@ export function main(argv: string[], io: Io): number {
       `ois coverage: declared ${name} ${number(declared.get(name))}, computed ${number(computed)}\n`,
     );
   }
-  return differs.length ? EXIT_DIFFERS : EXIT_OK;
+  for (const { name, value, intent, minimum } of below) {
+    const found =
+      value === undefined
+        ? `no criteria in scope, so ${name} is`
+        : `${name} ${number(value)}${intent ? ` of ${intent}` : ''} is`;
+    io.err(`ois coverage: ${found} below the minimum ${number(minimum)}\n`);
+  }
+  return differs.length || below.length ? EXIT_FAILED : EXIT_OK;
+}
+
+function parseMinimums(pairs: string[]): Map<string, number> {
+  const minimums = new Map<string, number>();
+  for (const pair of pairs) {
+    const at = pair.indexOf('=');
+    if (at < 0) {
+      throw new CoverageError(`write a minimum as NAME=VALUE, e.g. intentCoverage=0.8: ${pair}`);
+    }
+    const [name, text] = [pair.slice(0, at), pair.slice(at + 1)];
+    if (!NAMES.includes(name)) {
+      throw new CoverageError(`no measurement ${name}: one of ${NAMES.join(', ')}`);
+    }
+    const value = /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(text) ? Number(text) : NaN;
+    if (!(value >= 0 && value <= 1)) {
+      throw new CoverageError(`a minimum is a share from 0 to 1, such as 0.8, not ${text}`);
+    }
+    minimums.set(name, value);
+  }
+  return minimums;
+}
+
+/** Every value below its minimum: of each intent in `each`, or else of all criteria. */
+function belowMinimum(
+  result: Coverage,
+  each: Map<string, Coverage>,
+  minimums: Map<string, number>,
+): Below[] {
+  if (!result.criteria.length) return [...minimums].map(([name, minimum]) => ({ name, minimum }));
+  const parts: [string | undefined, Coverage][] = each.size ? [...each] : [[undefined, result]];
+  return parts.flatMap(([intent, part]) =>
+    part.measurements().flatMap(({ name, value }) => {
+      const minimum = minimums.get(name);
+      if (minimum === undefined || value >= minimum) return [];
+      return [{ name, value, ...(intent === undefined ? {} : { intent }), minimum }];
+    }),
+  );
 }
 
 /** The coverage and each criterion as Markdown tables; ids shortened to their last part. */
@@ -134,14 +199,25 @@ export function markdown(
   result: Coverage,
   declared: Map<string, unknown>,
   differs: string[],
+  each: Map<string, Coverage> = new Map(),
+  below: Below[] = [],
 ): string {
   const lines = ['### Intent coverage', ''];
-  if (!result.criteria.length) return [...lines, 'No criteria in scope.', ''].join('\n');
+  if (!result.criteria.length) {
+    return [...lines, 'No criteria in scope.', '', ...belowList(below)].join('\n');
+  }
   lines.push('| Measure | Value | Declared |', '| --- | --- | --- |');
   for (const { name, value } of result.measurements()) {
     let stated = declared.has(name) ? percent(declared.get(name)) : '';
     if (differs.includes(name)) stated += ', differs';
     lines.push(`| ${name} | ${percent(value)} | ${stated} |`);
+  }
+  if (each.size) {
+    lines.push('', `| Intent | ${NAMES.join(' | ')} |`, `| --- |${' --- |'.repeat(NAMES.length)}`);
+    for (const [intent, part] of each) {
+      const shares = part.measurements().map((m) => percent(m.value));
+      lines.push(`| \`${short(intent)}\` | ${shares.join(' | ')} |`);
+    }
   }
   lines.push('', '| Criterion | Statement | Status | Evidence |', '| --- | --- | --- | --- |');
   for (const criterion of result.criteria) {
@@ -156,7 +232,18 @@ export function markdown(
       `| \`${short(criterion.reference)}\` | ${statement} | ${status} | ${evidence || 'no evidence'} |`,
     );
   }
-  return [...lines, ''].join('\n');
+  return [...lines, '', ...belowList(below)].join('\n');
+}
+
+function belowList(below: Below[]): string[] {
+  if (!below.length) return [];
+  const lines = ['Below the minimum:', ''];
+  for (const { name, value, intent, minimum } of below) {
+    const found = value === undefined ? 'has no criteria in scope' : `is ${percent(value)}`;
+    const of = intent ? ` of \`${short(intent)}\`` : '';
+    lines.push(`- ${name}${of} ${found}, the minimum is ${percent(minimum)}`);
+  }
+  return [...lines, ''];
 }
 
 /** Text safe inside a Markdown table cell. */
@@ -216,6 +303,8 @@ function parse(argv: string[]) {
       build: { type: 'string' },
       intent: { type: 'string', multiple: true },
       scope: { type: 'string', multiple: true },
+      min: { type: 'string', multiple: true },
+      'per-intent': { type: 'boolean' },
       format: { type: 'string' },
       'trusted-key': { type: 'string', multiple: true },
       'trusted-root': { type: 'string', multiple: true },
