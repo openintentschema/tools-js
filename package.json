@@ -1,6 +1,6 @@
 {
   "name": "ois-tools",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Reference tools for the Open Intent Schema (OIS) in JavaScript: validate records, bundles and Quality Passports and recompute their intent coverage.",
   "license": "Apache-2.0",
   "author": {
@@ -60,6 +60,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@types/node": "26.6.12",
-    "typescript": "7.1.2"
+    "typescript": "7.1.2",
+    "yaml": "2.9.1"
   }
 }
