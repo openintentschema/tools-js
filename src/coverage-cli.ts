@@ -10,18 +10,19 @@ import {
   type Coverage,
   CoverageError,
   coverage,
-  METHOD,
+  documentCoverage,
   NAMES,
-  passportCoverage,
-  round,
+  number,
+  openPassport,
 } from './coverage.ts';
-import { isSigstoreBundle, loadTrustedRoots, openSigstoreBundle } from './keyless.ts';
+import { compare, type Declared } from './declared.ts';
+import { loadTrustedRoots, open } from './keyless.ts';
 import { isObject, STATEMENT_TYPE } from './schema.ts';
-import { isEnvelope, loadTrustedKeys, openEnvelope, SigningError } from './signing.ts';
+import { loadTrustedKeys, SigningError } from './signing.ts';
 import type { Io } from './validate-cli.ts';
 
 const EXIT_OK = 0;
-const EXIT_FAILED = 1; // a declared value differs, or a value is below its minimum
+const EXIT_FAILED = 1; // declared coverage breaks R21, or a value is below its minimum
 const EXIT_USAGE = 2;
 const FORMATS = ['text', 'markdown'];
 const USAGE = `usage: ois coverage [-h] [--build BUILD] [--intent INTENTS] [--scope SCOPE]
@@ -84,27 +85,21 @@ export function main(argv: string[], io: Io): number {
   }
 
   let result: Coverage;
-  let declared = new Map<string, unknown>();
+  let declared: Declared[] = [];
   let minimums: Map<string, number>;
   try {
     minimums = parseMinimums(values.min ?? []);
     const documents = files(positionals).map(load);
     const single = documents.length === 1 ? documents[0] : undefined;
-    let statement = single;
-    if (isEnvelope(single)) statement = openEnvelope(single, []).payload;
-    else if (isSigstoreBundle(single)) statement = openSigstoreBundle(single, []).payload;
+    const statement = open(single).payload;
     if (isObject(statement) && statement._type === STATEMENT_TYPE) {
-      result = passportCoverage(
+      const passport = openPassport(
         single,
         loadTrustedKeys(values['trusted-key'] ?? []),
         loadTrustedRoots(values['trusted-root'] ?? []),
       );
-      const predicate = statement.predicate as { assessments?: Record<string, unknown>[] };
-      declared = new Map(
-        (predicate.assessments ?? [])
-          .filter((a) => a.method === METHOD)
-          .map((a) => [String(a.name), a.value]),
-      );
+      result = documentCoverage(passport);
+      declared = compare(passport);
     } else {
       if (values.build === undefined)
         throw new CoverageError('records need --build: the release subject');
@@ -122,31 +117,19 @@ export function main(argv: string[], io: Io): number {
     return EXIT_USAGE;
   }
 
-  const differs = result
-    .measurements()
-    .filter((m) => declared.has(m.name) && !agrees(declared.get(m.name), m.value))
-    .map((m) => m.name);
+  const faults = faultsOf(declared);
   const each = values['per-intent'] ? result.perIntent() : new Map<string, Coverage>();
   const below = belowMinimum(result, each, minimums);
   if (format === 'markdown') {
-    io.out(markdown(result, declared, differs, each, below));
+    io.out(markdown(result, declared, each, below));
   } else {
     io.out(show(result));
     for (const [intent, part] of each) {
-      const shares = part.measurements().map((m) => `${m.name} ${number(m.value)}`);
-      io.out(`${[intent, ...shares].join('  ')}\n`);
+      io.out(`${[intent, ...valuesOf(part, declared, intent)].join('  ')}\n`);
     }
-    for (const { name, value } of result.measurements()) {
-      const stated = declared.has(name) ? ` (declared ${number(declared.get(name))})` : '';
-      io.out(`${name} ${number(value)}${stated}\n`);
-    }
+    for (const line of valuesOf(result, declared)) io.out(`${line}\n`);
   }
-  for (const name of differs) {
-    const computed = result.measurements().find((m) => m.name === name)?.value;
-    io.err(
-      `ois coverage: declared ${name} ${number(declared.get(name))}, computed ${number(computed)}\n`,
-    );
-  }
+  for (const fault of faults) io.err(`ois coverage: ${fault}\n`);
   for (const { name, value, intent, minimum } of below) {
     const found =
       value === undefined
@@ -154,7 +137,27 @@ export function main(argv: string[], io: Io): number {
         : `${name} ${number(value)}${intent ? ` of ${intent}` : ''} is`;
     io.err(`ois coverage: ${found} below the minimum ${number(minimum)}\n`);
   }
-  return differs.length || below.length ? EXIT_FAILED : EXIT_OK;
+  return faults.length || below.length ? EXIT_FAILED : EXIT_OK;
+}
+
+/** Each measurement with its value and, where the passport declares it, the declared one. */
+function valuesOf(part: Coverage, declared: Declared[], subject?: string): string[] {
+  return part.measurements().map(({ name, value }) => {
+    const entry = entryFor(declared, name, subject);
+    if (entry === undefined) return `${name} ${number(value)}`;
+    const note = entry.unchecked ? `, not checked: ${entry.unchecked}` : '';
+    return `${name} ${number(value)} (declared ${number(entry.value)}${note})`;
+  });
+}
+
+/** The entry for a measurement; of several, one with a fault. */
+function entryFor(declared: Declared[], name: string, subject?: string): Declared | undefined {
+  const found = declared.filter((entry) => entry.name === name && entry.subject === subject);
+  return found.find((entry) => entry.fault !== undefined) ?? found[0];
+}
+
+function faultsOf(declared: Declared[]): string[] {
+  return declared.flatMap((entry) => (entry.fault === undefined ? [] : [entry.fault]));
 }
 
 function parseMinimums(pairs: string[]): Map<string, number> {
@@ -197,25 +200,26 @@ function belowMinimum(
 /** The coverage and each criterion as Markdown tables; ids shortened to their last part. */
 export function markdown(
   result: Coverage,
-  declared: Map<string, unknown>,
-  differs: string[],
+  declared: Declared[],
   each: Map<string, Coverage> = new Map(),
   below: Below[] = [],
 ): string {
   const lines = ['### Intent coverage', ''];
   if (!result.criteria.length) {
-    return [...lines, 'No criteria in scope.', '', ...belowList(below)].join('\n');
+    lines.push('No criteria in scope.', '', ...faultsList(declared), ...belowList(below));
+    return lines.join('\n');
   }
   lines.push('| Measure | Value | Declared |', '| --- | --- | --- |');
   for (const { name, value } of result.measurements()) {
-    let stated = declared.has(name) ? percent(declared.get(name)) : '';
-    if (differs.includes(name)) stated += ', differs';
-    lines.push(`| ${name} | ${percent(value)} | ${stated} |`);
+    lines.push(`| ${name} | ${percent(value)} | ${stated(entryFor(declared, name))} |`);
   }
   if (each.size) {
     lines.push('', `| Intent | ${NAMES.join(' | ')} |`, `| --- |${' --- |'.repeat(NAMES.length)}`);
     for (const [intent, part] of each) {
-      const shares = part.measurements().map((m) => percent(m.value));
+      const shares = part.measurements().map(({ name, value }) => {
+        const of = stated(entryFor(declared, name, intent));
+        return percent(value) + (of ? ` (declared ${of})` : '');
+      });
       lines.push(`| \`${short(intent)}\` | ${shares.join(' | ')} |`);
     }
   }
@@ -232,7 +236,18 @@ export function markdown(
       `| \`${short(criterion.reference)}\` | ${statement} | ${status} | ${evidence || 'no evidence'} |`,
     );
   }
-  return [...lines, '', ...belowList(below)].join('\n');
+  return [...lines, '', ...faultsList(declared), ...belowList(below)].join('\n');
+}
+
+function stated(entry: Declared | undefined): string {
+  if (entry === undefined) return '';
+  const note = entry.fault ? ', differs' : entry.unchecked ? ', not checked' : '';
+  return cell(percent(entry.value)) + note;
+}
+
+function faultsList(declared: Declared[]): string[] {
+  const faults = faultsOf(declared).map((fault) => `- ${cell(fault)}`);
+  return faults.length ? ['Declared coverage that does not hold (R21):', '', ...faults, ''] : [];
 }
 
 function belowList(below: Below[]): string[] {
@@ -265,26 +280,8 @@ function show(result: Coverage): string {
   return out;
 }
 
-/** Equal at the precision the passport declares, two to four decimals: 0.33 agrees with
- * 0.3333, 0.3 and 0 do not. */
-function agrees(declared: unknown, computed: number): boolean {
-  if (typeof declared !== 'number') return false;
-  const text = number(declared);
-  const written = text.includes('e') ? 4 : (text.split('.')[1] ?? '').replace(/0+$/, '').length;
-  const decimals = Math.min(4, Math.max(2, written));
-  return round(computed, decimals) === round(declared, decimals);
-}
-
-/** A value as the Python tools print it: 1.0 and 0.5, exponents below 1e-4. */
-function number(value: unknown): string {
-  if (typeof value !== 'number') return String(value);
-  if (Number.isInteger(value)) return `${value}.0`;
-  if (Math.abs(value) < 1e-4) return value.toExponential().replace(/e([+-])(\d)$/, 'e$10$2');
-  return String(value);
-}
-
 function percent(value: unknown): string {
-  return typeof value === 'number' ? `${Number((value * 100).toPrecision(4))} %` : String(value);
+  return typeof value === 'number' ? `${Number((value * 100).toPrecision(4))} %` : number(value);
 }
 
 function short(reference: string): string {

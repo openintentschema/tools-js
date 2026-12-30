@@ -25,6 +25,8 @@ const RULES: Record<string, [string, string?]> = {
   R17: ['Digests'],
   R18: ['Delegation'],
   R19: ['Models'],
+  R20: ['Restatement'],
+  R21: ['Declared coverage', `${SPEC}appendix-d-reference-method-for-intent-coverage/`],
   'regulated/P1': ['Regulated profile: intents carry risk'],
   'regulated/P2': ['Regulated profile: people approve intents and releases'],
   'regulated/P3': ['Regulated profile: passports are signed'],
@@ -79,7 +81,7 @@ export function lineOf(text: string, path: string): number {
 
 function rule(id: string): object {
   const [name = id, uri] = RULES[id] ?? [];
-  const of = id.split('/')[0]; // regulated/P1 belongs to the profile regulated/v0.2
+  const of = id.split('/')[0]; // regulated/P1 belongs to the profile regulated/v0.3
   const profile = Object.entries(NAMES).find(([name]) => name.split('/')[0] === of)?.[1];
   const help = uri ?? (profile ? `${profile}/` : `${SPEC}relationships-and-integrity-rules/`);
   return { id, shortDescription: { text: name }, helpUri: help };

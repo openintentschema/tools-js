@@ -5,6 +5,36 @@ change behaviour.
 
 ## Unreleased
 
+## 0.6.0
+
+Draft 7 of the specification, which is version 0.3: records carry `"ois": "0.3"`, and the
+passport predicate type, the schema `$id` and the coverage method URI end in `v0.3`. Records and
+passports of version 0.2 are rejected; check them with version 0.5.
+
+- R21, declared coverage: `ois validate` compares the coverage a passport declares under the
+  method of Appendix D with the one its records show, and reports a difference, an unknown name
+  or a `subject` the passport does not list as a violation. Attested coverage is checked only when
+  every signature of the passport is verified, and nothing is checked while the passport lists
+  external `bundles`; both are reported as info.
+- `ois coverage` follows R21 and shows the coverage declared for one intent (`subject`). A declared
+  value agrees within half a unit of its last decimal place, so 0.37 and 0.38 both agree with
+  0.375. Attested coverage of a passport without verified signatures is shown as not checked;
+  before, a difference there made the command fail. Coverage declared without a criterion in
+  scope now fails.
+- R20, restated criteria: evidence carries over to a criterion that restates an earlier one with
+  `restates`, also through several versions; R4 and coverage follow it.
+- R18, withdrawing a delegation: a decision made under a delegation from the moment a
+  `delegation-revocation` withdraws it is a violation.
+- R10: the `subject` of a measurement and the `restates` of a criterion are references that must
+  resolve.
+- R16: the release subject is the build of the latest release decision that covers the
+  statement's subjects.
+- Profiles: `regulated/v0.3` replaces `regulated/v0.2`, and `autonomy/v0.2` replaces
+  `autonomy/v0.1`; their rules are unchanged.
+- SARIF output describes R20 and R21.
+- Library: `shares()` on a coverage returns the exact shares, and `measurements(subject)` names the
+  intent version they are for; the types `Measurement` and `Share` are exported.
+
 ## 0.5.1
 
 - `ois coverage`: a declared value is compared at two decimals or more. Before, a value written

@@ -14,8 +14,8 @@ differ, rules, levels and paths may not.
    `keyless.ts`). Its payload is checked from here on; who signed it is kept for R12.
 2. Appendix B (`schema.ts`): each record against its own type's definition, with Ajv for JSON
    Schema 2020-12.
-3. Only if the schema passes: the integrity rules (`rules.ts`) and profiles (`profiles.ts`) on the
-   records (`document.ts`).
+3. Only if the schema passes: the integrity rules (`rules.ts`), the declared coverage
+   (`declared.ts`) and profiles (`profiles.ts`) on the records (`document.ts`).
 
 ## Modules
 
@@ -26,7 +26,8 @@ differ, rules, levels and paths may not.
 | `document.ts` | the records of the input with their JSONPaths, reference resolution, signers |
 | `digests.ts` | RFC 8785 canonical JSON, the normal form of a statement, the criterion and intent digests |
 | `rules.ts` | one function per integrity rule, in rule order |
-| `profiles.ts` | the profiles `regulated/v0.2` and `autonomy/v0.1` |
+| `declared.ts` | R21: the coverage a passport declares, compared with the one its records show |
+| `profiles.ts` | the profiles `regulated/v0.3` and `autonomy/v0.2` |
 | `signing.ts` | DSSE envelopes, key ids and trusted keys |
 | `keyless.ts` | Sigstore bundles, verified offline with `@sigstore/verify` against trusted roots |
 | `validator.ts` | `validate()`: signatures, schema, rules |
@@ -48,18 +49,29 @@ differ, rules, levels and paths may not.
 - **Keyless without a fixed identity.** A bundle verifies when its certificate chains to a given
   trusted root and its transparency log entry holds; the certificate identity (issuer, subject)
   is then matched to actors by R12, not fixed in advance.
-- **Coverage rounds like Python.** Values are rounded to four decimals, half to even on exact
-  ties, and printed as Python prints floats, so declared values written by either implementation
-  are checked alike.
+- **Coverage is an exact share.** `shares()` returns integers, part and whole, and R21 compares a
+  declared value with them, so no rounding decides whether it agrees. Only output is rounded, to
+  four decimals, half to even on exact ties, and printed as Python prints floats. JavaScript
+  reads `5.0` and `5` in JSON as the same number and the Python tools do not: a target of `5.0` is
+  shown as `5`, a declared `1` as `1.0`.
+- **Declared coverage has one home.** `compare()` in `declared.ts` says of every declared value
+  whether it agrees, breaks R21 or cannot be checked; `ois validate` and `ois coverage` only
+  present that. Whether the attested value can be checked depends on the envelope, so a `Document`
+  keeps whether it was signed and whether every signature is verified.
+- **Carry-over follows version numbers.** `carriesOver()` in `rules.ts` walks the versions of an
+  intent that the document holds and keeps those reached from the earlier one, by an equal digest
+  or by a `restates` that names a version already reached; the same content in another version does
+  not count as named. R4 and coverage share it. Drafts state no digest, so it is computed.
 - **A minimum per intent.** With `--per-intent`, `--min` is checked for each intent and not again
   for all criteria together: each value is a ratio of sums over the intents, so it lies between
   their lowest and highest value. The check sets the exit code and writes nothing.
-- **One specification version.** A release checks the version it was built for, 0.2 since
-  draft 6, and rejects records of another: section 7 counts each minor version of 0.x as its own
-  major version. Records of v0.1 are checked with versions up to 0.4.
+- **One specification version.** A release checks the version it was built for, 0.3 since
+  draft 7, and rejects records of another: section 7 counts each minor version of 0.x as its own
+  major version. Records of v0.2 are checked with version 0.5, records of v0.1 with versions up
+  to 0.4.
 - **One function for the released build.** `releasedBuild` in `rules.ts` finds the build whose
-  release decision covers every statement subject, by its own digest or that of a direct input;
-  R16 and the coverage of a passport both use it.
+  release decision covers every statement subject, by its own digest or that of a direct input,
+  and of several the one decided last; R16, R21 and the coverage of a passport use it.
 - **Grants are compared as written.** `grants.subjects` and `grants.models` of a delegation are
   not references: R18 compares them with the decision's `subject` and `models` as strings, and
   R10 does not ask for the records they name.

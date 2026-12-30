@@ -4,7 +4,7 @@
 
 import { isDeepStrictEqual } from 'node:util';
 
-import { criterionSha256, type Digest, equal, intentSha256 } from './digests.ts';
+import { canonical, criterionSha256, type Digest, equal, intentSha256 } from './digests.ts';
 import { type Document, type Entry, type OisRecord, split } from './document.ts';
 import type { Report } from './report.ts';
 
@@ -113,7 +113,7 @@ function* r4(
     }
   }
   if (!context.some((reference) => covers(document, reference, intent, required))) {
-    yield `the context of test ${test.id} includes neither ${evidence.criterion} nor a version of the intent with the same criterion digest`;
+    yield `the context of test ${test.id} includes neither ${evidence.criterion} nor a version of the intent with the same criterion digest, nor an earlier one it carries over from`;
   }
 }
 
@@ -327,7 +327,8 @@ function* r17Digests(document: Document): Generator<Report> {
 
 /** R18: a decision that names an authority rests on an approved delegation to its deciding actor
  * that grants its gate, subject and models and holds when it is decided. A delegation rests on
- * none, names another actor than its own, and SHOULD be made by a human (info). */
+ * none and names another actor than its own; a withdrawal names a delegation. Both SHOULD be made
+ * by a human (info). */
 function* r18Delegation(document: Document): Generator<Report> {
   for (const entry of document.ofType('decision')) {
     const decision = entry.record;
@@ -336,23 +337,30 @@ function* r18Delegation(document: Document): Generator<Report> {
         yield report('violation', 'R18', message, `${entry.path}.authority`);
       }
     }
-    if (decision.gate !== 'delegation') continue;
+    if (!['delegation', 'delegation-revocation'].includes(decision.gate)) continue;
+    if (isHuman(document, decision.decidedBy) === false) {
+      const message = `a ${decision.gate} SHOULD be made by a human, not ${decision.decidedBy}`;
+      yield report('info', 'R18', message, `${entry.path}.decidedBy`);
+    }
+    const subject = document.record(decision.subject);
+    if (decision.gate === 'delegation-revocation') {
+      if (subject !== undefined && subject.gate !== 'delegation') {
+        const message = `a delegation-revocation withdraws a delegation, not ${gateOf(subject)}`;
+        yield report('violation', 'R18', message, `${entry.path}.subject`);
+      }
+      continue;
+    }
     if ('authority' in decision) {
       const message =
         'a delegation rests on no delegation: a delegate cannot pass its authority on';
       yield report('violation', 'R18', message, `${entry.path}.authority`);
     }
-    const subject = document.record(decision.subject);
     if (subject !== undefined && subject.type !== 'actor') {
       const message = `a delegation names an actor, not ${kindOf(subject)}`;
       yield report('violation', 'R18', message, `${entry.path}.subject`);
     } else if (actorId(decision.subject) === actorId(decision.decidedBy)) {
       const message = `${decision.decidedBy} delegates to itself`;
       yield report('violation', 'R18', message, `${entry.path}.subject`);
-    }
-    if (isHuman(document, decision.decidedBy) === false) {
-      const message = `a delegation SHOULD be made by a human, not ${decision.decidedBy}`;
-      yield report('info', 'R18', message, `${entry.path}.decidedBy`);
     }
   }
 }
@@ -363,8 +371,7 @@ function* authority(document: Document, decision: OisRecord): Generator<string> 
   if (delegation === undefined) return;
   const name: string = delegation.id;
   if (delegation.type !== 'decision' || delegation.gate !== 'delegation') {
-    const gate = delegation.type === 'decision' ? ` with gate ${delegation.gate}` : '';
-    yield `${name} is no delegation, but ${a(delegation.type)}${gate}`;
+    yield `${name} is no delegation, but ${gateOf(delegation)}`;
     return;
   }
   const grants: OisRecord = delegation.grants;
@@ -394,6 +401,15 @@ function* authority(document: Document, decision: OisRecord): Generator<string> 
   if ('validUntil' in grants && time(grants.validUntil) < decided) {
     yield `delegation ${name} ended at ${grants.validUntil}, before this decision`;
   }
+  for (const { record: withdrawal } of document.ofType('decision')) {
+    if (
+      withdrawal.gate === 'delegation-revocation' &&
+      withdrawal.subject === name &&
+      time(withdrawal.decidedAt) <= decided
+    ) {
+      yield `delegation ${name} was withdrawn at ${withdrawal.decidedAt} by ${withdrawal.id}, no later than this decision`;
+    }
+  }
 }
 
 /** R19: models lists actors of kind model, and an artifact produced or a decision made by an
@@ -419,6 +435,23 @@ function* r19Models(document: Document): Generator<Report> {
   }
 }
 
+/** R20: `restates` names the criterion with the same key in an earlier version of the same intent,
+ * with the same kind and target. Without another digest it says nothing (info). */
+function* r20Restatement(document: Document): Generator<Report> {
+  for (const entry of document.ofType('intent')) {
+    for (const [index, item] of (entry.record.criteria as OisRecord[]).entries()) {
+      if (!('restates' in item)) continue;
+      const path = `${entry.path}.criteria[${index}].restates`;
+      const { earlier, problems } = restatement(document, entry.record, item);
+      for (const message of problems) yield report('violation', 'R20', message, path);
+      if (!problems.length && earlier !== undefined && sameDigest(earlier, item)) {
+        const message = `${item.restates} has the same digest, so the criterion carries over and SHOULD NOT restate it`;
+        yield report('info', 'R20', message, path);
+      }
+    }
+  }
+}
+
 const RECORD_RULES: Rule[] = [r17Digests]; // also for a single record
 const CONTAINER_RULES: Rule[] = [
   r1Approval,
@@ -437,7 +470,8 @@ const CONTAINER_RULES: Rule[] = [
   r16ReleaseDecision,
   r18Delegation,
   r19Models,
-]; // bundles and passports only
+  r20Restatement,
+]; // bundles and passports only; R21 is in declared.ts
 
 export function check(document: Document): Report[] {
   const rules = document.container ? [...RECORD_RULES, ...CONTAINER_RULES] : RECORD_RULES;
@@ -445,11 +479,12 @@ export function check(document: Document): Report[] {
 }
 
 /** R16: the build of an approved or passed release decision that covers every subject digest, by
- * its own digest or that of an artifact its inputs list. */
+ * its own digest or that of an artifact its inputs list; of several, the one decided last. */
 export function releasedBuild(
   document: Document,
   subjects: Record<string, string>[],
 ): OisRecord | undefined {
+  let latest: { build: OisRecord; decided: number } | undefined;
   for (const entry of document.ofType('decision')) {
     const decision = entry.record;
     if (decision.gate !== 'release' || !['approved', 'passed'].includes(decision.outcome)) continue;
@@ -464,10 +499,11 @@ export function releasedBuild(
       subjects.length &&
       subjects.every((subject) => released.some((digest) => equal(digest, subject)))
     ) {
-      return build;
+      const decided = time(decision.decidedAt);
+      if (latest === undefined || decided > latest.decided) latest = { build, decided };
     }
   }
-  return undefined;
+  return latest?.build;
 }
 
 /** R12: why an artifact's context is self-declared, or undefined if it has none or it is attested:
@@ -487,6 +523,79 @@ export function selfDeclared(artifact: OisRecord, document: Document): string | 
 export function criterion(record: OisRecord, key: string): OisRecord | undefined {
   if (record.type !== 'intent') return undefined;
   return (record.criteria as OisRecord[]).find((c) => c.key === key);
+}
+
+/** The id, version and criterion key of a reference; empty where it names none. */
+export function parts(reference: string): [string, string, string] {
+  const [base, rest = ''] = split(reference, '@');
+  const [version, key = ''] = split(rest, '#');
+  return [base, version, key];
+}
+
+/** The version a reference names; NaN if it is no number, which is neither earlier nor later. */
+export function versionNumber(version: string): number {
+  const number = /^\d+$/.test(version) ? Number(version) : Number.NaN;
+  return Number.isFinite(number) ? number : Number.NaN;
+}
+
+/** Section 6.3: whether the criterion of an earlier version stands for that of a later one, in any
+ * number of steps, each an equal digest or a `restates` that meets R20. */
+export function carriesOver(
+  document: Document,
+  intent: string,
+  key: string,
+  earlier: number,
+  later: number,
+): boolean {
+  const versions = new Map<number, OisRecord>();
+  for (const { record } of document.ofType('intent')) {
+    if (record.id !== intent || record.version < earlier || record.version > later) continue;
+    if (!versions.has(record.version)) versions.set(record.version, record);
+  }
+  const reached = new Map<number, OisRecord>();
+  for (const [version, record] of [...versions].sort(([a], [b]) => a - b)) {
+    const item = criterion(record, key);
+    if (item === undefined) continue;
+    const restated = 'restates' in item ? versionNumber(parts(item.restates)[1]) : Number.NaN;
+    if (
+      version === earlier ||
+      [...reached.values()].some((seen) => sameDigest(seen, item)) ||
+      (reached.has(restated) && !restatement(document, record, item).problems.length)
+    ) {
+      reached.set(version, item);
+    }
+  }
+  return reached.has(earlier) && reached.has(later);
+}
+
+/** The criterion that `item` of `intent` restates, if it resolves, and how that breaks R20. */
+function restatement(
+  document: Document,
+  intent: OisRecord,
+  item: OisRecord,
+): { earlier: OisRecord | undefined; problems: string[] } {
+  const [base, version, key] = parts(item.restates);
+  const problems: string[] = [];
+  if (base !== intent.id) problems.push(`${item.restates} is a criterion of another intent`);
+  else if (!(versionNumber(version) < intent.version))
+    problems.push(`${item.restates} is not in an earlier version`);
+  if (key !== item.key) problems.push(`${item.restates} has another key than '${item.key}'`);
+  const record = document.record(`${base}@${version}`);
+  const earlier = record !== undefined ? criterion(record, key) : undefined;
+  for (const name of earlier !== undefined ? ['kind', 'target'] : []) {
+    if (canonical(earlier?.[name]) !== canonical(item[name])) {
+      problems.push(
+        `${item.restates} has another ${name}, so this criterion changes more than wording`,
+      );
+    }
+  }
+  return { earlier, problems };
+}
+
+/** Whether two criteria have the same digest, computed where a draft states none. */
+function sameDigest(a: OisRecord, b: OisRecord): boolean {
+  const [first, second] = [a, b].map((c): Digest => c.digest ?? { sha256: criterionSha256(c) });
+  return equal(first ?? {}, second ?? {});
 }
 
 function* derivedFromIntent(
@@ -516,13 +625,17 @@ function covers(
   intent: OisRecord,
   required: OisRecord,
 ): boolean {
-  const [base, rest = ''] = split(reference, '@');
-  const [version, key = ''] = split(rest, '#');
+  const [base, version, key] = parts(reference);
   if (base !== intent.id || !version || !['', required.key].includes(key)) return false;
   if (version === String(intent.version)) return true;
   const other = document.record(`${base}@${version}`);
   const seen = other !== undefined ? criterion(other, required.key) : undefined;
-  return seen !== undefined && equal(seen.digest ?? {}, (required.digest ?? {}) as Digest);
+  if (seen === undefined) return false;
+  const number = versionNumber(version);
+  return (
+    sameDigest(seen, required) ||
+    (number < intent.version && carriesOver(document, base, required.key, number, intent.version))
+  );
 }
 
 function actorId(reference: string): string {
@@ -580,6 +693,11 @@ function time(timestamp: string): number {
 
 function a(noun: string): string {
   return /^[aeiou]/.test(noun) ? `an ${noun}` : `a ${noun}`;
+}
+
+/** `a decision with gate merge`, or `an artifact`. */
+function gateOf(record: OisRecord): string {
+  return a(record.type) + ('gate' in record ? ` with gate ${record.gate}` : '');
 }
 
 function kindOf(record: OisRecord): string {

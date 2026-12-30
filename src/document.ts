@@ -16,6 +16,13 @@ const REFERENCE_FIELDS: Record<string, string[]> = {
   finding: ['criterion', 'intent', 'subject', 'reportedBy', 'resolvedBy', 'supersedes'],
 };
 const PASSPORT_REFERENCE_FIELDS = ['intents', 'scope', 'issuedBy'];
+// a reference in each item of a list: the list and the field
+const NESTED_REFERENCES: Record<string, [string, string]> = {
+  intent: ['criteria', 'restates'],
+  evidence: ['measures', 'subject'],
+  decision: ['assessments', 'subject'],
+};
+const PASSPORT_NESTED_REFERENCE: [string, string] = ['assessments', 'subject'];
 
 export interface Entry {
   record: OisRecord;
@@ -63,6 +70,7 @@ export class Document {
   readonly subjects: Record<string, string>[]; // statement subject digests, {} without one
   readonly signers: Signers;
   readonly enveloped: boolean; // in a DSSE envelope or Sigstore bundle with a signature
+  readonly verified: boolean; // and every signature of it is verified
   private readonly byId = new Map<string, Entry[]>();
 
   constructor(
@@ -73,6 +81,7 @@ export class Document {
       subjects?: Record<string, string>[];
       signers?: Signers;
       enveloped?: boolean;
+      verified?: boolean;
     } = {},
   ) {
     this.entries = entries;
@@ -81,6 +90,7 @@ export class Document {
     this.subjects = options.subjects ?? [];
     this.signers = options.signers ?? NOBODY;
     this.enveloped = options.enveloped ?? false;
+    this.verified = options.verified ?? false;
     for (const entry of entries) {
       const found = this.byId.get(entry.record.id) ?? [];
       found.push(entry);
@@ -88,7 +98,12 @@ export class Document {
     }
   }
 
-  static of(document: OisRecord, signers: Signers = NOBODY, enveloped = false): Document {
+  /** The records of a single record, bundle or passport, with what its envelope showed. */
+  static of(
+    document: OisRecord,
+    envelope: { signers?: Signers; enveloped?: boolean; verified?: boolean } = {},
+  ): Document {
+    const { signers = NOBODY } = envelope;
     if (document._type === STATEMENT_TYPE) {
       // Appendix B covers only the predicate, so the statement's subject is read defensively.
       const subject: unknown = document.subject;
@@ -100,8 +115,7 @@ export class Document {
       return new Document(entries(document.predicate.records, '$.predicate.records'), {
         passport: document.predicate,
         subjects,
-        signers,
-        enveloped,
+        ...envelope,
       });
     }
     if (document.type === 'bundle') {
@@ -134,10 +148,14 @@ export class Document {
   /** Every reference in the document, in document order. */
   *references(): Generator<Reference> {
     for (const entry of this.entries) {
-      yield* referencesOf(entry.record, REFERENCE_FIELDS[entry.record.type] ?? [], entry.path);
+      const kind: string = entry.record.type;
+      yield* referencesOf(entry.record, REFERENCE_FIELDS[kind] ?? [], entry.path);
+      const nested = NESTED_REFERENCES[kind];
+      if (nested !== undefined) yield* nestedReferences(entry.record, nested, entry.path);
     }
     if (this.passport !== undefined) {
       yield* referencesOf(this.passport, PASSPORT_REFERENCE_FIELDS, '$.predicate');
+      yield* nestedReferences(this.passport, PASSPORT_NESTED_REFERENCE, '$.predicate');
     }
   }
 }
@@ -162,5 +180,15 @@ function* referencesOf(record: OisRecord, fields: string[], path: string): Gener
       for (const [index, item] of value.entries())
         yield { value: item, path: `${path}.${name}[${index}]` };
     }
+  }
+}
+
+function* nestedReferences(
+  record: OisRecord,
+  [items, field]: [string, string],
+  path: string,
+): Generator<Reference> {
+  for (const [index, item] of ((record[items] ?? []) as OisRecord[]).entries()) {
+    if (field in item) yield { value: item[field], path: `${path}.${items}[${index}].${field}` };
   }
 }

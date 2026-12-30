@@ -77,29 +77,29 @@ test('a key id given with the key', () => {
 test('profiles by name', () => {
   const passport = fixture('valid/passport.json');
   assert.equal(run(['validate', passport]).code, 0);
-  const regulated = run(['validate', '--profile', 'regulated/v0.2', passport]);
+  const regulated = run(['validate', '--profile', 'regulated/v0.3', passport]);
   assert.equal(regulated.code, 1);
   assert.match(regulated.out, /\[regulated\/P3\]/);
   const unknown = run(['validate', '--profile', 'banking/v9', passport]);
   assert.equal(unknown.code, 2);
   assert.match(
     unknown.err,
-    /unknown profile 'banking\/v9'; known: regulated\/v0\.2, autonomy\/v0\.1/,
+    /unknown profile 'banking\/v9'; known: regulated\/v0\.3, autonomy\/v0\.2/,
   );
-  assert.equal(run(['validate', '--profile', 'regulated/v0.1', passport]).code, 2);
+  assert.equal(run(['validate', '--profile', 'regulated/v0.2', passport]).code, 2);
 });
 
 test('the autonomy profile asks every agent when the verifier names it', () => {
   const bundle = fixture('valid/bundle.json'); // its agents list no profile
   assert.equal(run(['validate', bundle]).code, 0);
-  const asked = run(['validate', '--profile', 'autonomy/v0.1', bundle]);
+  const asked = run(['validate', '--profile', 'autonomy/v0.2', bundle]);
   assert.equal(asked.code, 1);
   assert.match(asked.out, /violation \[autonomy\/A1\] \$\.records\[\d+\]: an agent carries/);
   const levelled = fixture('valid/autonomy-actor.json');
-  assert.equal(run(['validate', '--profile', 'autonomy/v0.1', levelled]).code, 0);
+  assert.equal(run(['validate', '--profile', 'autonomy/v0.2', levelled]).code, 0);
 });
 
-test('sarif describes the rules of draft 6 and links each profile', () => {
+test('sarif describes the newer rules and links each profile', () => {
   const rules = (path: string, ...options: string[]) =>
     JSON.parse(run(['validate', '--format', 'sarif', ...options, fixture(path)]).out).runs[0].tool
       .driver.rules as { id: string; shortDescription: { text: string }; helpUri: string }[];
@@ -107,17 +107,24 @@ test('sarif describes the rules of draft 6 and links each profile', () => {
     {
       id: 'autonomy/A1',
       shortDescription: { text: 'Autonomy profile: agents carry their level' },
-      helpUri: 'https://openintentschema.io/profiles/autonomy/v0.1/',
+      helpUri: 'https://openintentschema.io/profiles/autonomy/v0.2/',
     },
   ]);
   const p2 = rules('invalid/regulated/P2/agent-approves-release.json');
   assert.equal(
     p2.find((r) => r.id === 'regulated/P2')?.helpUri,
-    'https://openintentschema.io/profiles/regulated/v0.2/',
+    'https://openintentschema.io/profiles/regulated/v0.3/',
   );
   const names = (path: string) => rules(path).map((r) => r.shortDescription.text);
   assert.ok(names('invalid/R18/gate-not-granted.json').includes('Delegation'));
   assert.ok(names('invalid/R19/agent-artifact-without-models.json').includes('Models'));
+  assert.ok(names('invalid/R20/restates-another-key.json').includes('Restatement'));
+  assert.deepEqual(rules('invalid/R21/declared-coverage-too-high.json').at(-1), {
+    id: 'R21',
+    shortDescription: { text: 'Declared coverage' },
+    helpUri:
+      'https://openintentschema.io/specification/appendix-d-reference-method-for-intent-coverage/',
+  });
 });
 
 test('stdin and invalid JSON', () => {
