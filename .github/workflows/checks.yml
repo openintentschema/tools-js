@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env: # as in release.yml
+  TOOLS: d453f6f5c01d90b31548c7fd3985116e7e1a7aee # v0.19.2
+
 jobs:
   check:
     name: Node ${{ matrix.node }}
@@ -30,7 +33,7 @@ jobs:
     name: Same results as the Python tools
     runs-on: ubuntu-latest
     env:
-      OIS_TOOLS: "0.19.0" # the Python release for the copied fixtures
+      OIS_TOOLS: "0.19.2" # the Python release for the copied fixtures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -41,6 +44,48 @@ jobs:
           cache-dependency-glob: .github/workflows/checks.yml # where OIS_TOOLS is set
       - run: npm ci
       - run: node scripts/compare.ts uvx --from "ois-tools[sigstore]==$OIS_TOOLS" ois
+
+  passport:
+    name: Release passport, signed with a throwaway key
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openintentschema/tools
+          ref: ${{ env.TOOLS }}
+          path: tools
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-dependency-glob: tools/uv.lock
+      - name: Pack the package as release.yml does
+        run: |
+          npm ci
+          mkdir dist-package && npm pack --pack-destination dist-package
+          (cd dist-package && sha256sum -- *) > SHA256SUMS
+      - name: Record the conformance tests, then build and sign the passport of a rehearsal
+        run: |
+          run=(--sums SHA256SUMS --workflow-ref "$GITHUB_WORKFLOW_REF"
+            --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          python=(uv run --project tools --locked --no-dev)
+          "${python[@]}" python tools/scripts/release_passport.py evidence "${run[@]}" \
+            --dist dist-package --output ois-bundle.json
+          jq -n '{environment: "rehearsal", state: "approved", decidedAt: (now | todate),
+            decidedBy: {name: "maintainer-7d31"}}' > approval.json
+          "${python[@]}" ois key generate trial
+          "${python[@]}" python tools/scripts/release_passport.py passport "${run[@]}" \
+            --records ois-bundle.json --approval approval.json --sign trial.key \
+            --output passport.json --predicate predicate.json
+          "${python[@]}" ois validate passport.json --trusted-key trial.pub
+          node src/cli.ts validate passport.json --trusted-key trial.pub
+          jq '.payload | @base64d | fromjson' passport.json > statement.json
+          "${python[@]}" python tools/scripts/release_passport.py summary --passport statement.json \
+            --output summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
 
   spec:
     name: Copies match the specification

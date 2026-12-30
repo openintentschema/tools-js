@@ -5,6 +5,12 @@ change behaviour.
 
 ## Unreleased
 
+## 0.6.1
+
+- Each release is also a GitHub release with the package, `SHA256SUMS` and a signed Quality Passport
+  that states what the validator has to do, how the conformance tests of the package ended and who
+  approved it. How to verify it: README, "Verifying a release".
+
 ## 0.6.0
 
 Draft 7 of the specification, which is version 0.3: records carry `"ois": "0.3"`, and the

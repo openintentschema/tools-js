@@ -80,3 +80,24 @@ differ, rules, levels and paths may not.
 - **JSON only.** Records are read from JSON; authored YAML drafts never count for coverage, and
   reading YAML exactly as section 7 requires is left to the Python tools.
 - **No network access.** Trusted keys and roots are files the verifier chooses.
+
+## The passport of a release
+
+Each release publishes a signed Quality Passport for itself. The reasons are those of the Python
+tools, see [The project's own passport](https://github.com/openintentschema/tools/blob/main/docs/architecture.md#the-projects-own-passport);
+what differs here:
+
+- **The script comes from `openintentschema/tools`.** `release.yml` checks it out at the release tag
+  in `TOOLS`, together with the approved intent. The intent states what the validator reports
+  under OIS 0.3 and names no language, so it holds for both packages and is approved once. This
+  repository has no `.ois/`; what is specific to it stands in `release-passport.toml`.
+- **The signer is this repository.** The jobs are therefore here and not in a shared workflow, whose
+  identity the certificate would name instead.
+- **The packed file is tested.** `scripts/test-package.ts` unpacks the `.tgz` below `node_modules/`,
+  where it finds the locked dependencies, and runs the conformance tests against it. It removes
+  `NODE_TEST_CONTEXT` and insists on a result for each fixture, because Node.js skips a test run
+  inside another one, and one that ends early, and exits with 0 both times.
+- **One script, two release names.** The passport calls the package `ois-tools (npm)`, because the
+  Python package has versions of the same number.
+- **Checked by both validators.** `check` validates the signed passport with this package and with
+  the Python tools, which also fetch the trusted root.

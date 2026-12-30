@@ -12,10 +12,12 @@ npm ci                     # node_modules from package-lock.json
 npm test                   # all tests, including every conformance fixture
 npm run check              # strict type check and Biome
 npm run build              # dist/ for the package
+npm run test:package -- <folder with the .tgz> <report.xml>   # conformance tests on the packed file
 ```
 
 CI (`.github/workflows/checks.yml`) runs the same on Node.js 24 and 26, plus a job that checks the
-copies from the specification (below) and one that compares the results with the Python tools.
+copies from the specification (below), one that compares the results with the Python tools and one
+that builds the passport of a release with a throwaway key.
 
 ## Copies from the specification
 
@@ -56,9 +58,18 @@ When the copied fixtures change what the validator reports, change both implemen
 
 1. Add the changes under a new version in `CHANGELOG.md`, set `version` in `package.json` and
    update `package-lock.json` with `npm install --package-lock-only`.
-2. Merge to `main` and wait for CI.
-3. Push a tag: `git tag v<version> && git push origin v<version>`, then approve the job in the
-   `npm` environment.
+2. Say who wrote what: `release-passport.toml` names the version of the agent that made the latest
+   change and every model that took part, each with `since`, the time it was first named. Agents
+   enter themselves (AGENTS.md); use the same lines as in `openintentschema/tools`.
+3. Set `TOOLS` in `release.yml` and `checks.yml` to the commit of the newest release tag of
+   `openintentschema/tools`, and `OIS_TOOLS` to its version; a test compares them.
+4. Merge to `main` and wait for CI.
+5. Rehearse if the release jobs, `scripts/test-package.ts`, `release-passport.toml`, `TOOLS` or the
+   secret `RELEASE_APPROVER` changed: *Actions → Publish to npm → Run workflow* on `main`, then
+   approve `rehearsal`. It ends with `check` and publishes no package and no release; the signature
+   is entered in the public transparency log all the same.
+6. Push a tag: `git tag v<version> && git push origin v<version>`. Approve `npm` once the job
+   `evidence` is green, not before.
 
 When a release follows a new Python release (`OIS_TOOLS`), publish the Python tools first: the
 comparison job installs that version from PyPI and fails until it is there.
@@ -76,6 +87,28 @@ environment `npm`, and under *Allowed actions* `npm publish`. Without that permi
 `E403 OIDC permission denied for this action`. A connection cannot be edited, only deleted and
 created again. npm only offers trusted publishing for a package that exists, so version 0.1.0 was
 published once by hand.
+
+Beside it, the workflow publishes the signed passport of the release as a GitHub release (reasons:
+[architecture.md](architecture.md#the-passport-of-a-release)). For that:
+
+- **Approve `npm` as a person in the secret `RELEASE_APPROVER`.** Without the approval of such a
+  person there is no passport. The secret has the format described in the
+  [Python tools](https://github.com/openintentschema/tools/blob/main/docs/development.md#releases);
+  as a secret of the organization it serves both repositories.
+- **If `evidence` is red, reject the release.** `npm` still asks for the approval when the tests
+  passed and only recording them failed; approving then gives a version without a passport.
+- **If `passport`, `sign`, `check` or `release` fails,** choose *Re-run failed jobs*, never *Re-run
+  all jobs*: GitHub returns no approval once a run has a second attempt.
+- **If `build`, `evidence` or `publish` fails, or the release was rejected,** do not re-run any job,
+  for the same reason. As long as npm does not have the version, delete the tag, push it again and
+  approve the new run; a defect needs its correction on `main` first.
+- **If `approval` fails,** the version stays without a passport, because npm refuses a version it
+  already has. The next patch gets one.
+
+Set once, on GitHub in *Settings*: the secret `RELEASE_APPROVER`, the environment `rehearsal` with
+the maintainers as required reviewers, and *Enable release immutability* (*General → Releases*). In
+the environments `npm` and `rehearsal`, *Allow administrators to bypass configured protection rules*
+is off, so that no release goes out without a review.
 
 After a release, check the package from the registry itself, since `npm view` caches:
 

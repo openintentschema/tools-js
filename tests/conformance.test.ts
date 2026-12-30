@@ -6,7 +6,13 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { loadPublicKey, loadTrustedRoots, passportCoverage, validate } from '../src/index.ts';
+// scripts/test-package.ts names the packed package here
+const {
+  loadPublicKey,
+  loadTrustedRoots,
+  passportCoverage,
+  validate,
+}: typeof import('../src/index.ts') = await import(process.env.OIS_PACKAGE ?? '../src/index.ts');
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const EXAMPLES = join(import.meta.dirname, 'examples');

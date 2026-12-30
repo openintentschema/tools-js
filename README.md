@@ -35,6 +35,43 @@ Published only as [`ois-tools` on PyPI](https://pypi.org/project/ois-tools/),
 the project. How to check where a download was built:
 [Official packages](https://openintentschema.io/develop/tools/#official-packages).
 
+### Verifying a release
+
+From 0.6.1 on, each [GitHub release](https://github.com/openintentschema/tools-js/releases) carries
+the package as published on npm, `SHA256SUMS` and a signed Quality Passport,
+`ois-tools-<version>.passport.sigstore.json`. The passport states what the validator has to do (an
+approved intent with a criterion per rule), how the conformance tests of this package ended, and
+who approved the release. The text of the release shows the same as tables.
+
+It declares an intent coverage of 0, and that is meant so: the same agent wrote code and tests, so
+no result counts as independent evidence, although every test passed.
+
+[cosign](https://docs.sigstore.dev/cosign/) 3 or later checks that the release workflow of this
+repository signed the passport, at the tag of that version and for this file; `npm pack` fetches
+the package from npm:
+
+```bash
+version=<version>
+npm pack ois-tools@$version
+curl -LO https://github.com/openintentschema/tools-js/releases/download/v$version/ois-tools-$version.passport.sigstore.json
+cosign verify-blob-attestation ois-tools-$version.tgz \
+  --bundle ois-tools-$version.passport.sigstore.json \
+  --type https://openintentschema.io/passport/v0.3 \
+  --certificate-identity https://github.com/openintentschema/tools-js/.github/workflows/release.yml@refs/tags/v$version \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+and `ois` checks that it conforms to the specification; the trusted root comes from the Python
+tools, since the ones here open no network connection:
+
+```bash
+uvx --from 'ois-tools[sigstore]' ois trust update --output trusted_root.json
+npx ois-tools validate ois-tools-$version.passport.sigstore.json --trusted-root trusted_root.json
+```
+
+Both are needed: `ois validate` accepts a valid signature of any identity and does not say who
+signed.
+
 ## Validate
 
 ```bash
