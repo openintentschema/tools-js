@@ -3,14 +3,13 @@
 
 import type { TrustMaterial } from '@sigstore/verify';
 
-import { equal } from './digests.ts';
-import { Document, NOBODY, type OisRecord, type Signers, split } from './document.ts';
-import { isSigstoreBundle, openSigstoreBundle } from './keyless.ts';
-import { criterion as criterionOf, releasedBuild, selfDeclared } from './rules.ts';
+import { Document, NOBODY, type OisRecord, type Signers } from './document.ts';
+import { open } from './keyless.ts';
+import { carriesOver, parts, releasedBuild, selfDeclared, versionNumber } from './rules.ts';
 import { isObject, STATEMENT_TYPE } from './schema.ts';
-import { isEnvelope, openEnvelope, type TrustedKey } from './signing.ts';
+import { isVerified, type TrustedKey } from './signing.ts';
 
-export const METHOD = 'https://openintentschema.io/methods/basic-intent-coverage/v0.2';
+export const METHOD = 'https://openintentschema.io/methods/basic-intent-coverage/v0.3';
 export const NAMES = [
   'intentCoverage',
   'intentCoverageAttested',
@@ -44,6 +43,13 @@ export interface Measurement {
   name: string;
   value: number;
   method: string;
+  subject?: string; // the one intent version it is for
+}
+
+/** An exact share: criteria, or their weights, that count of all in scope. */
+export interface Share {
+  part: number;
+  whole: number;
 }
 
 export class Coverage {
@@ -53,19 +59,36 @@ export class Coverage {
     this.criteria = criteria;
   }
 
-  /** intentCoverage and its variants, rounded to four decimals; none without criteria. */
-  measurements(): Measurement[] {
-    if (!this.criteria.length) return [];
-    const total = this.criteria.reduce((sum, c) => sum + c.weight, 0);
-    const share = (covered: (c: Criterion) => boolean) =>
-      this.criteria.filter(covered).length / this.criteria.length;
-    const fractions = [
-      share((c) => c.counted.length > 0),
-      share((c) => c.attested.length > 0),
-      this.criteria.filter((c) => c.counted.length).reduce((sum, c) => sum + c.weight, 0) / total,
-      share((c) => c.diverse.length > 0),
+  /** intentCoverage and its variants; none without criteria. */
+  shares(): Map<string, Share> {
+    if (!this.criteria.length) return new Map();
+    const share = (covered: string[][], weights = covered.map(() => 1)): Share => ({
+      part: weights.reduce((sum, weight, i) => sum + (covered[i]?.length ? weight : 0), 0),
+      whole: weights.reduce((sum, weight) => sum + weight, 0),
+    });
+    const counted = this.criteria.map((c) => c.counted);
+    const shares = [
+      share(counted),
+      share(this.criteria.map((c) => c.attested)),
+      share(
+        counted,
+        this.criteria.map((c) => c.weight),
+      ),
+      share(this.criteria.map((c) => c.diverse)),
     ];
-    return NAMES.map((name, i) => ({ name, value: round(fractions[i] ?? 0), method: METHOD }));
+    return new Map(shares.map((value, i) => [NAMES[i] as string, value]));
+  }
+
+  /** The shares as Measurements, rounded to four decimals; `subject` names the one intent version
+   * they are for. */
+  measurements(subject?: string): Measurement[] {
+    const of = subject === undefined ? {} : { subject };
+    return [...this.shares()].map(([name, share]) => ({
+      name,
+      value: round(share),
+      method: METHOD,
+      ...of,
+    }));
   }
 
   /** The criteria of each intent version on their own, in the order listed. */
@@ -78,37 +101,40 @@ export class Coverage {
   }
 }
 
-/** Coverage of a passport: its intents and scope, for the build its release decision names. A
- * signed passport counts its verified signers for the attested variant (R12). */
+/** Coverage of a passport: its intents and scope, for the build its release decision names. */
 export function passportCoverage(
   document: unknown,
   trustedKeys: Iterable<TrustedKey> = [],
   trustedRoots: Iterable<TrustMaterial> = [],
 ): Coverage {
-  let statement = document;
-  let signers = NOBODY;
-  if (isEnvelope(document)) {
-    ({ payload: statement, signers } = openEnvelope(document, trustedKeys));
-  } else if (isSigstoreBundle(document)) {
-    ({ payload: statement, signers } = openSigstoreBundle(document, trustedRoots));
-  }
-  if (!isObject(statement) || statement._type !== STATEMENT_TYPE) {
+  return documentCoverage(openPassport(document, trustedKeys, trustedRoots));
+}
+
+/** A passport, taken out of its DSSE envelope or Sigstore bundle, with its verified signers: the
+ * attested variant counts them (R12). */
+export function openPassport(
+  document: unknown,
+  trustedKeys: Iterable<TrustedKey> = [],
+  trustedRoots: Iterable<TrustMaterial> = [],
+): Document {
+  const opened = open(document, trustedKeys, trustedRoots);
+  const { payload, signers, signed: enveloped } = opened;
+  if (!isObject(payload) || payload._type !== STATEMENT_TYPE) {
     throw new CoverageError('not a passport: expected an in-toto Statement');
   }
-  const predicate = statement.predicate as OisRecord;
-  const { subjects } = Document.of(statement as OisRecord);
-  const build = releasedBuild(documentOf(predicate.records), subjects);
-  if (build === undefined) {
+  return Document.of(payload as OisRecord, { signers, enveloped, verified: isVerified(opened) });
+}
+
+/** Coverage of an opened passport. */
+export function documentCoverage(document: Document): Coverage {
+  const { passport } = document;
+  const release = releasedBuild(document, document.subjects);
+  if (passport === undefined || release === undefined) {
     throw new CoverageError(
       'no release decision approves a build that covers every subject of the statement (R16)',
     );
   }
-  return coverage(predicate.records, {
-    subject: build.id,
-    intents: predicate.intents,
-    ...(predicate.scope ? { scope: predicate.scope } : {}),
-    signers,
-  });
+  return coverageOf(document, release, passport.intents, passport.scope);
 }
 
 /** Coverage of the listed intent versions for the release subject (an artifact id); `signers`
@@ -124,30 +150,45 @@ export function coverage(
       `the release subject ${options.subject} is not an artifact among the records`,
     );
   }
+  return coverageOf(document, release, options.intents, options.scope);
+}
+
+function coverageOf(
+  document: Document,
+  release: OisRecord,
+  intents: string[],
+  scope: string[] | undefined,
+): Coverage {
   const criteria: Criterion[] = [];
-  for (const listed of options.intents) {
+  for (const listed of intents) {
     const intent = document.record(listed);
     if (intent?.type !== 'intent') continue;
     const reference = `${intent.id}@${intent.version}`;
     for (const required of intent.criteria as OisRecord[]) {
-      if (options.scope !== undefined && !options.scope.includes(`${reference}#${required.key}`)) {
-        continue;
-      }
+      if (scope !== undefined && !scope.includes(`${reference}#${required.key}`)) continue;
       criteria.push(criterionCoverage(document, intent, required, release));
     }
   }
   return new Coverage(criteria);
 }
 
-/** Rounded to `digits` decimals, half to even on exact ties. */
-export function round(value: number, digits = 4): number {
-  const factor = 10 ** digits;
-  const scaled = value * factor;
-  const floor = Math.floor(scaled);
-  if (scaled - floor === 0.5 && (floor + 0.5) / factor === value) {
-    return (floor % 2 === 0 ? floor : floor + 1) / factor;
+/** A share rounded to four decimals, half to even on exact ties. */
+export function round({ part, whole }: Share): number {
+  const floor = Math.floor((part * 10_000) / whole);
+  const rest = 2 * (part * 10_000 - floor * whole);
+  const up = rest > whole || (rest === whole && floor % 2 === 1);
+  return (up ? floor + 1 : floor) / 10_000;
+}
+
+/** A value as the Python tools print it: 1.0 and 0.5, True, exponents below 1e-4 and from 1e16. */
+export function number(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
+  if (typeof value !== 'number') return String(value);
+  const size = Math.abs(value);
+  if (size !== 0 && (size < 1e-4 || size >= 1e16)) {
+    return value.toExponential().replace(/e([+-])(\d)$/, 'e$10$2');
   }
-  return Number(value.toFixed(digits));
+  return Number.isInteger(value) ? `${value}.0` : String(value);
 }
 
 function criterionCoverage(
@@ -196,14 +237,12 @@ function relevance(
   intent: OisRecord,
   required: OisRecord,
 ): string | undefined {
-  const [base, rest = ''] = split(evidence.criterion, '@');
-  const [version, key = ''] = split(rest, '#');
+  const [base, version, key] = parts(evidence.criterion);
   if (base !== intent.id || key !== required.key) return '';
   if (version === String(intent.version)) return undefined;
-  if (Number(version) > intent.version) return `for the later version ${version}`;
-  const earlier = document.record(`${base}@${version}`);
-  const seen = earlier !== undefined ? criterionOf(earlier, key) : undefined;
-  if (seen === undefined || !equal(seen.digest ?? {}, required.digest ?? {})) {
+  const number = versionNumber(version);
+  if (!(number <= intent.version)) return `for the later version ${version}`;
+  if (!carriesOver(document, base, key, number, intent.version)) {
     return `stale: the criterion changed since version ${version}`;
   }
   return undefined;

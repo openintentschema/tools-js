@@ -105,7 +105,7 @@ test('evidence without subject, and revoked evidence', () => {
   assert.deepEqual(reasons(items, 'AC-2'), ['no subject']);
   const revoked = records();
   revoked.push({
-    ois: '0.2',
+    ois: '0.3',
     type: 'decision',
     id: `${NS}/decisions/DEC-90`,
     createdAt: '2026-10-21T08:00:00Z',
@@ -310,10 +310,16 @@ test('a signed passport counts its signers for the attested variant', () => {
 });
 
 test('rounding to four decimals, half to even as in the Python tools', () => {
-  assert.equal(round(1 / 3), 0.3333);
-  assert.equal(round(1 / 32), 0.0312);
-  assert.equal(round(3 / 32), 0.0938);
-  assert.equal(round(1), 1);
+  for (const [part, whole, rounded] of [
+    [1, 3, 0.3333],
+    [2, 3, 0.6667],
+    [1, 32, 0.0312],
+    [3, 32, 0.0938],
+    [1, 1, 1],
+    [0, 7, 0],
+  ] as const) {
+    assert.equal(round({ part, whole }), rounded);
+  }
 });
 
 // --- command line -------------------------------------------------------------------------------
@@ -367,6 +373,88 @@ test('the command line does not round a declared value to fewer than two decimal
     delete statement.predicate.scope; // computed: 0.3333
     statement.predicate.assessments[0].value = declared;
     assert.equal(run([written(statement)]).code, 1, String(declared));
+  }
+});
+
+/** A passport fixture whose first per-intent or only entry carries the changes. */
+function declared(fixture: string, changes: OisRecord = {}): string {
+  const statement = load(fixture);
+  const entries: OisRecord[] = statement.predicate.assessments;
+  Object.assign(entries.find((e) => 'subject' in e) ?? (entries[0] as OisRecord), changes);
+  return written(statement);
+}
+const PER_INTENT = 'valid/passport-coverage-per-intent.json';
+
+test('the command line checks the coverage declared for one intent', () => {
+  const good = run([declared(PER_INTENT), '--per-intent']);
+  assert.equal(good.code, 0);
+  assert.ok(
+    good.out.includes(`${INTENT}  intentCoverage 0.5 (declared 0.5)  intentCoverageAttested 0.0  `),
+  );
+  assert.ok(good.out.includes('\nintentCoverage 0.6667 (declared 0.6667)\n'));
+  const bad = run([declared(PER_INTENT, { value: 0.9 })]);
+  assert.equal(bad.code, 1);
+  assert.equal(bad.err, `ois coverage: declared intentCoverage 0.9 of ${INTENT}, computed 0.5\n`);
+});
+
+test('markdown shows the coverage declared for one intent and what does not hold', () => {
+  const path = declared(PER_INTENT, { value: 0.9 });
+  const { code, out } = run([path, '--per-intent', '--format', 'markdown']);
+  assert.equal(code, 1);
+  assert.ok(out.includes('| `INT-142@1` | 50 % (declared 90 %, differs) | 0 % |'));
+  assert.ok(
+    out.endsWith(
+      '\n\nDeclared coverage that does not hold (R21):\n\n' +
+        `- declared intentCoverage 0.9 of ${INTENT}, computed 0.5\n`,
+    ),
+  );
+});
+
+test('the command line does not check an attested value without verified signatures', () => {
+  const changes = { name: 'intentCoverageAttested', value: 0.9 };
+  const claimed = declared('valid/unsigned-passport-attested.json', changes);
+  const text = run([claimed]);
+  assert.equal(text.code, 0);
+  assert.ok(
+    text.out.includes(
+      'intentCoverageAttested 0.0 (declared 0.9, not checked: the passport is not signed)',
+    ),
+  );
+  const { code, out } = run([claimed, '--format', 'markdown']);
+  assert.equal(code, 0);
+  assert.ok(out.includes('| intentCoverageAttested | 0 % | 90 %, not checked |'));
+});
+
+for (const [changes, message] of [
+  [{ name: 'coverage' }, 'the method defines no measurement coverage'],
+  [{ subject: `${NS}/intents/INT-142@7` }, "INT-142@7 is not one of the passport's intents"],
+] as const) {
+  test(`the command line fails on an entry the method does not define: ${message}`, () => {
+    const { code, err } = run([declared(PER_INTENT, changes)]);
+    assert.equal(code, 1);
+    assert.ok(err.includes(message));
+  });
+}
+
+test('the command line fails on coverage declared without a criterion in scope', () => {
+  const statement = passport();
+  statement.predicate.scope = [];
+  const { code, err } = run([written(statement)]);
+  assert.equal(code, 1);
+  assert.match(err, /no criterion is in scope/);
+});
+
+test('the command line prints declared values as the Python tools do', () => {
+  for (const [value, shown] of [
+    [1, '1.0'],
+    [0.00001, '1e-05'],
+    [1e22, '1e+22'],
+    [true, 'True'],
+    ['all', 'all'],
+  ] as const) {
+    const { err, out } = run([declared('valid/passport.json', { value })]);
+    assert.ok(out.includes(`intentCoverage 0.5 (declared ${shown})`), shown);
+    assert.equal(err, `ois coverage: declared intentCoverage ${shown}, computed 0.5\n`);
   }
 });
 

@@ -9,7 +9,14 @@ import { type TrustMaterial, toSignedEntity, toTrustMaterial, Verifier } from '@
 import { NOBODY, Signers } from './document.ts';
 import type { Report } from './report.ts';
 import { isObject } from './schema.ts';
-import { type Opened, readPayload, SigningError } from './signing.ts';
+import {
+  isEnvelope,
+  type Opened,
+  openEnvelope,
+  readPayload,
+  SigningError,
+  type TrustedKey,
+} from './signing.ts';
 
 const MEDIA_TYPE = 'application/vnd.dev.sigstore.bundle';
 const TRUSTED_ROOT = 'application/vnd.dev.sigstore.trustedroot';
@@ -45,6 +52,17 @@ export function loadTrustedRoots(specs: Iterable<string>): TrustMaterial[] {
   return roots;
 }
 
+/** A document as its DSSE envelope or Sigstore bundle carries it; any other one as it is. */
+export function open(
+  document: unknown,
+  trustedKeys: Iterable<TrustedKey> = [],
+  trustedRoots: Iterable<TrustMaterial> = [],
+): Opened {
+  if (isEnvelope(document)) return openEnvelope(document, trustedKeys);
+  if (isSigstoreBundle(document)) return openSigstoreBundle(document, trustedRoots);
+  return { payload: document, signers: NOBODY, reports: [], signed: false };
+}
+
 export function openSigstoreBundle(
   bundle: Record<string, unknown>,
   roots: Iterable<TrustMaterial>,
@@ -52,25 +70,27 @@ export function openSigstoreBundle(
   const envelope = bundle.dsseEnvelope;
   if (!isObject(envelope)) {
     const message = 'the bundle carries no DSSE envelope, so it cannot hold an OIS document';
-    return { payload: undefined, signers: NOBODY, reports: [violation(message, '$')] };
+    const reports = [violation(message, '$')];
+    return { payload: undefined, signers: NOBODY, reports, signed: false };
   }
   const [payload, , reports] = readPayload(envelope, '$.dsseEnvelope');
-  if (payload === undefined) return { payload, signers: NOBODY, reports };
+  const signed = Array.isArray(envelope.signatures) && envelope.signatures.length > 0;
+  if (payload === undefined) return { payload, signers: NOBODY, reports, signed };
   const trusted = [...roots];
   if (!trusted.length) {
     const message = 'no trusted root given (--trusted-root), so the signature cannot be checked';
     reports.push({ level: 'warning', rule: 'signature', message, path: '$.verificationMaterial' });
-    return { payload, signers: NOBODY, reports };
+    return { payload, signers: NOBODY, reports, signed };
   }
   let identity: [string, string];
   try {
     identity = verified(bundle, trusted);
   } catch (error) {
     reports.push(violation((error as Error).message, '$.verificationMaterial'));
-    return { payload, signers: NOBODY, reports };
+    return { payload, signers: NOBODY, reports, signed };
   }
   const unsigned = reports.some((r) => r.level === 'violation');
-  return { payload, signers: unsigned ? NOBODY : new Signers([], [identity]), reports };
+  return { payload, signers: unsigned ? NOBODY : new Signers([], [identity]), reports, signed };
 }
 
 /** Certificate chain, transparency log entry and signature against any of the roots; any

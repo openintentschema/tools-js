@@ -6,10 +6,10 @@
 The validator of the [Open Intent Schema (OIS)](https://openintentschema.io) for Node.js, the
 open data standard that links what was required to what was built and to the evidence in
 between. It checks records, bundles and Quality Passports against the specification: the JSON
-Schema of Appendix B, the integrity rules R1 to R5 and R8 to R19, the profiles `regulated/v0.2`
-and `autonomy/v0.1`, DSSE signatures and keyless Sigstore signatures. And it recomputes the intent
-coverage a passport declares. It targets specification v0.2 (working draft 6); records of v0.1
-are checked by versions up to 0.4.
+Schema of Appendix B, the integrity rules R1 to R5 and R8 to R21, the profiles `regulated/v0.3`
+and `autonomy/v0.2`, DSSE signatures and keyless Sigstore signatures. And it recomputes the intent
+coverage a passport declares. It targets specification v0.3 (working draft 7); records of v0.2
+are checked by version 0.5, records of v0.1 by versions up to 0.4.
 
 It is the second implementation of the validator, next to the Python
 [`ois-tools`](https://github.com/openintentschema/tools), and passes the same conformance
@@ -41,7 +41,7 @@ the project. How to check where a download was built:
 ois validate bundle.json passport.json
 ois validate passport.dsse.json --trusted-key keys/
 ois validate passport.sigstore.json --trusted-root trusted_root.json
-ois validate passport.json --profile regulated/v0.2
+ois validate passport.json --profile regulated/v0.3
 ois validate passport.json --format sarif > ois.sarif
 ```
 
@@ -50,7 +50,7 @@ ois validate passport.json --format sarif > ois.sarif
 | `--format` | `text` (default), `json`, or `sarif` for GitHub code scanning and IDEs |
 | `--trusted-key` | a PEM public key, a directory of `*.pub` files, or `KEYID=FILE`; repeatable |
 | `--trusted-root` | a Sigstore trusted root, or JSON lines as `gh attestation trusted-root` writes them; repeatable |
-| `--profile` | also check a profile, by URI or name (`regulated/v0.2`, `autonomy/v0.1`); records may list it too; repeatable |
+| `--profile` | also check a profile, by URI or name (`regulated/v0.3`, `autonomy/v0.2`); records may list it too; repeatable |
 
 Exit code 0 means every file conforms (warnings and info allowed), 1 a violation, 2 that an
 argument or file could not be read. Rules, levels, paths, exit codes and formats are the same as
@@ -67,11 +67,16 @@ passport.json: warning [R12] $.predicate.records[7].context: context is self-dec
 | --- | --- |
 | `violation` | a MUST is broken; the file does not conform |
 | `warning` | a rule asks for a report, for example a self-declared context (R12) |
-| `info` | a SHOULD is not followed |
+| `info` | a SHOULD is not followed, or a declared value could not be checked (R21) |
 
 Signatures are checked offline: DSSE envelopes with Ed25519 or ECDSA keys you trust, Sigstore
 bundles against trusted roots you give. The signer's key id or certificate identity then counts
 for R12, so a context recorded and signed by another actor is attested.
+
+A passport conforms only if the coverage it declares under the method of Appendix D agrees with the
+one its records show (R21). Attested coverage is compared once every signature of the passport is
+verified, so give the trusted keys or roots; until then, and while the passport lists external
+`bundles`, the report is an info.
 
 ## Coverage
 
@@ -95,18 +100,21 @@ intentCoverageDiverse 0.5
 
 Intent coverage follows the reference method of Appendix D, with its attested, weighted and
 diverse variants. Evidence for a criterion with a target counts only under the target's
-conditions: the same statistic, a window at least as long and the same environment. `--intent` and `--scope` choose what counts for records; a passport names its
-own. Records are read from JSON files and directories; YAML drafts are read by the Python tools.
+conditions: the same statistic, a window at least as long and the same environment. Evidence for
+an earlier version of an intent counts while the criterion is unchanged or restated (`restates`,
+R20). `--intent` and `--scope` choose what counts for records; a passport names its own. Records
+are read from JSON files and directories; YAML drafts are read by the Python tools.
 
 `--min NAME=VALUE` makes a pipeline job fail below a minimum, a share from 0 to 1; repeat it for
 several measurements. `--per-intent` also shows the coverage of each intent and applies the
 minimum to each of them instead of to all criteria together. The command records no decision;
 without criteria in scope a minimum is not met.
 
-Exit code 1 means a declared value differs from the computed one, at the precision the passport
-declares but at no fewer than two decimals, or a value is below its minimum; 2 that a file could not be read, the release subject
-is missing or a minimum is malformed. The output is the same as that of the Python
-`ois coverage`.
+Exit code 1 means the declared coverage breaks R21, or a value is below its minimum; 2 that a file
+could not be read, the release subject is missing or a minimum is malformed. A declared value
+agrees when it is within half a unit of its last decimal place, counted as two places at least
+and four at most. The coverage declared for one intent (`subject`) is shown with `--per-intent`
+and checked in any case. The output is the same as that of the Python `ois coverage`.
 
 ## As a library
 
@@ -121,8 +129,8 @@ if (!result.conforms) console.error(result.reports);
 
 `validate(document, { trustedKeys, trustedRoots, profiles })` returns `{ conforms, reports }`;
 `passportCoverage(passport, trustedKeys, trustedRoots)` and `coverage(records, { subject,
-intents, scope })` return the coverage per criterion, its `measurements()` and, with
-`perIntent()`, the coverage of each intent.
+intents, scope })` return the coverage per criterion, its `measurements()`, the exact `shares()`
+behind them and, with `perIntent()`, the coverage of each intent.
 `loadTrustedRoots(files)` reads Sigstore trusted roots, `resolveProfile(name)` a profile URI.
 
 ## Privacy

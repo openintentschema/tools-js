@@ -26,6 +26,12 @@ export interface Opened {
   payload: unknown;
   signers: Signers;
   reports: Report[];
+  signed: boolean; // carries a signature, verified or not
+}
+
+/** Signed, and every signature verified. */
+export function isVerified(opened: Opened): boolean {
+  return opened.signed && !opened.reports.length;
 }
 
 export function isEnvelope(document: unknown): document is Record<string, unknown> {
@@ -118,10 +124,10 @@ export function openEnvelope(
 ): Opened {
   const keys = new Map([...trusted].map((k) => [k.keyid, k.key]));
   const [payload, body, reports] = readPayload(envelope);
-  if (payload === undefined) return { payload, signers: NOBODY, reports };
   const signatures = Array.isArray(envelope.signatures) ? (envelope.signatures as unknown[]) : [];
-  if (!signatures.length)
-    reports.push(violation('the envelope carries no signature', '$.signatures'));
+  const signed = signatures.length > 0;
+  if (payload === undefined) return { payload, signers: NOBODY, reports, signed };
+  if (!signed) reports.push(violation('the envelope carries no signature', '$.signatures'));
 
   const signers = new Set<string>();
   const data = pae(String(envelope.payloadType), body);
@@ -142,7 +148,7 @@ export function openEnvelope(
     }
   }
   const unsigned = reports.some((r) => r.level === 'violation');
-  return { payload, signers: unsigned ? NOBODY : new Signers(signers), reports };
+  return { payload, signers: unsigned ? NOBODY : new Signers(signers), reports, signed };
 }
 
 function payloadTypeOf(document: unknown): string | undefined {

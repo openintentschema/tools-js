@@ -4,17 +4,17 @@
 import type { Document, OisRecord } from './document.ts';
 import type { Report } from './report.ts';
 
-export const REGULATED = 'https://openintentschema.io/profiles/regulated/v0.2';
-export const AUTONOMY = 'https://openintentschema.io/profiles/autonomy/v0.1';
+export const REGULATED = 'https://openintentschema.io/profiles/regulated/v0.3';
+export const AUTONOMY = 'https://openintentschema.io/profiles/autonomy/v0.2';
 const AUTONOMY_EXTENSION = 'io.openintentschema.autonomy';
 export const NAMES: Record<string, string> = {
-  'regulated/v0.2': REGULATED,
-  'autonomy/v0.1': AUTONOMY,
+  'regulated/v0.3': REGULATED,
+  'autonomy/v0.2': AUTONOMY,
 };
 
 export class ProfileError extends Error {}
 
-/** The URI of a profile given by URI or short name, such as regulated/v0.2. */
+/** The URI of a profile given by URI or short name, such as regulated/v0.3. */
 export function resolveProfile(name: string): string {
   const uri = NAMES[name] ?? name;
   if (!Object.values(NAMES).includes(uri)) {
