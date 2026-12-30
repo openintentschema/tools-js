@@ -11,7 +11,21 @@ Thank you for helping to build the reference tools for the Open Intent Schema.
   and lands in this implementation and in [openintentschema/tools](https://github.com/openintentschema/tools).
   Bug fixes, refactoring and tooling can go straight to a pull request here.
 - Nothing in this repository may depend on, name or favour a specific product or vendor.
+  `release-passport.toml` names the agent and the models that wrote the code, because the
+  specification requires it in a passport (R19); that is a fact and no preference.
 - Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Being named in the passport of a release
+
+Nothing is required: Git names who committed, and the text of each release links the history. To
+appear in the signed passport as well, add yourself to `release-passport.toml` in your pull request,
+under a pseudonym, because a published passport cannot be changed:
+
+```toml
+[[contributors]]
+name = "dev-4b1e"               # a word and four hexadecimal digits of your choice
+since = 2026-12-31T00:00:00Z    # now
+```
 
 ## Developer Certificate of Origin
 

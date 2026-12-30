@@ -15,7 +15,8 @@ usually checked out next to this one as `../openintentschema`. **The validator i
 specification; it never defines it.** What is valid, which rule applies and at which level is
 decided there; `fixtures/README.md` there fixes how each rule is read. Both implementations must
 report the same rules and levels for every fixture. Nothing here may depend on, name or favour a
-product or vendor.
+product or vendor. `release-passport.toml` names the agent and the models that wrote the code,
+because the specification requires it in a passport (R19); that is a fact and no preference.
 
 ## Where things are
 
@@ -26,6 +27,7 @@ product or vendor.
 | `schema/` | copy of Appendix B, shipped in the package |
 | `scripts/sync-spec.ts`, `spec.lock` | copy schema, examples and fixtures; the specification commit they come from |
 | `scripts/compare.ts` | compare the results with the Python tools on every fixture |
+| `scripts/test-package.ts`, `release-passport.toml` | run the conformance tests on the packed package; what the passport of a release states about it, see [docs/architecture.md](docs/architecture.md#the-passport-of-a-release) |
 | `docs/` | [architecture.md](docs/architecture.md) (design decisions), [development.md](docs/development.md) (checks, sync, comparison, releases) |
 | `.github/` | CI and release workflows, templates, contributing guide, Code of Conduct, security policy |
 
@@ -58,4 +60,6 @@ compiles.
 - Newest released versions of Node.js, libraries, tools and GitHub Actions, looked up rather
   than remembered; exact versions in `package.json`; Actions pinned to a commit SHA with the
   version as a comment; no update bots.
+- An agent that writes code or tests enters itself in `release-passport.toml`: its version, its
+  model if it is not listed yet, and the time as `since`. Nobody else has to do anything.
 - Commits: one line, with DCO sign-off: `git commit -s -m "<what changed>"`.
