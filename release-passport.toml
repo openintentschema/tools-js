@@ -1,0 +1,35 @@
+# How scripts/release_passport.py of openintentschema/tools records a release of this package; its
+# docs/architecture.md explains it.
+name = "ois-tools (npm)"
+namespace = "https://openintentschema.io/records/tools-js"
+environment = "npm" # whose approval releases
+conformance = "tests/conformance.test.ts"
+command = ["node", "scripts/test-package.ts", "{dist}", "{report}"]
+# the rule a conformance fixture is about, or `valid`, from the name of its test
+keys = '\A(?:invalid/)?(R[0-9]+|schema|signature|valid)(?=/)'
+authorship = "Written from 2026-10-29 on by several versions of this agent; producedBy names the version of the latest change, models every model that took part."
+
+# Who wrote code and tests, as the passport states it. Their records are made from these lines;
+# `since` is when a version was first named here, the same in every repository of the project.
+[producer]
+kind = "agent"
+name = "Claude Code"
+version = "2.1.358"
+operator = "openintentschema"
+since = 2026-12-30T17:29:25Z
+
+[[models]]
+name = "Claude Fable"
+version = "5.2"
+operator = "Anthropic"
+since = 2026-12-30T17:29:26Z
+
+[[models]]
+name = "Claude Opus"
+version = "5.6"
+operator = "Anthropic"
+since = 2026-12-30T17:29:27Z
+
+# the files of a release and where each is published; the tests are about the first
+[files]
+"ois-tools-{version}.tgz" = "pkg:npm/ois-tools@{version}"
