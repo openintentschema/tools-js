@@ -34,16 +34,27 @@ test('the packed package passes, and the report names the rules', () => {
   }
 });
 
+function packageOf(name: string, index: string): string {
+  const base = join(folder, name);
+  mkdirSync(join(base, 'package', 'dist'), { recursive: true });
+  writeFileSync(join(base, 'package', 'package.json'), '{"type": "module"}');
+  writeFileSync(join(base, 'package', 'dist', 'index.js'), index);
+  mkdirSync(join(base, 'dist'));
+  execFileSync('tar', ['-czf', join('dist', 'ois-tools-0.0.0.tgz'), 'package'], { cwd: base });
+  return join(base, 'dist');
+}
+
 test('a package that cannot be loaded fails', () => {
-  const broken = join(folder, 'broken');
-  mkdirSync(join(broken, 'package', 'dist'), { recursive: true });
-  writeFileSync(join(broken, 'package', 'package.json'), '{"type": "module"}');
-  writeFileSync(join(broken, 'package', 'dist', 'index.js'), "throw new Error('broken');\n");
-  mkdirSync(join(broken, 'dist'));
-  execFileSync('tar', ['-czf', join('dist', 'ois-tools-0.0.0.tgz'), 'package'], { cwd: broken });
-  const { status, stdout } = run(join(broken, 'dist'), join(folder, 'broken.xml'));
+  const broken = packageOf('broken', "throw new Error('broken');\n");
+  const { status, stdout } = run(broken, join(folder, 'broken.xml'));
   assert.notEqual(status, 0);
   assert.match(stdout, /Error: broken/); // it was this package that was tested
+});
+
+test('a package that ends the run before the tests fails', () => {
+  const { status, stderr } = run(packageOf('ends', 'process.exit(0);\n'), join(folder, 'ends.xml'));
+  assert.notEqual(status, 0);
+  assert.match(stderr, /(\d+) of \1 fixtures have no result/);
 });
 
 test('no package and several packages are refused', () => {

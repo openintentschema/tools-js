@@ -95,8 +95,8 @@ what differs here:
   identity the certificate would name instead.
 - **The packed file is tested.** `scripts/test-package.ts` unpacks the `.tgz` below `node_modules/`,
   where it finds the locked dependencies, and runs the conformance tests against it. It removes
-  `NODE_TEST_CONTEXT` and insists on a report, because Node.js skips a test run inside another one
-  and exits with 0.
+  `NODE_TEST_CONTEXT` and insists on a result for each fixture, because Node.js skips a test run
+  inside another one, and one that ends early, and exits with 0 both times.
 - **One script, two release names.** The passport calls the package `ois-tools (npm)`, because the
   Python package has versions of the same number.
 - **Checked by both validators.** `check` validates the signed passport with this package and with

@@ -3,7 +3,7 @@
 //   node scripts/test-package.ts <folder with the .tgz> <JUnit report to write>
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -39,4 +39,13 @@ const { status } = spawnSync(
   },
 );
 if (!existsSync(report)) throw new Error('the conformance tests left no report');
+if (status === 0) {
+  // Node.js also exits with 0 if the process ended before the tests
+  const manifest = readFileSync(join(ROOT, 'tests', 'fixtures', 'manifest.json'), 'utf8');
+  const { fixtures } = JSON.parse(manifest) as { fixtures: { path: string }[] };
+  const results = readFileSync(report, 'utf8');
+  const missing = fixtures.filter(({ path }) => !results.includes(`<testcase name="${path}"`));
+  if (missing.length)
+    throw new Error(`${missing.length} of ${fixtures.length} fixtures have no result`);
+}
 process.exitCode = status ?? 1;

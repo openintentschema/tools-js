@@ -64,10 +64,10 @@ When the copied fixtures change what the validator reports, change both implemen
 3. Set `TOOLS` in `release.yml` and `checks.yml` to the commit of the newest release tag of
    `openintentschema/tools`, and `OIS_TOOLS` to its version; a test compares them.
 4. Merge to `main` and wait for CI.
-5. Rehearse if the release jobs, `scripts/test-package.ts`, `release-passport.toml` or `TOOLS`
-   changed: *Actions → Publish to npm → Run workflow* on `main`, then approve `rehearsal`. It ends
-   with `check` and publishes no package and no release; the signature is entered in the public
-   transparency log all the same.
+5. Rehearse if the release jobs, `scripts/test-package.ts`, `release-passport.toml`, `TOOLS` or the
+   secret `RELEASE_APPROVER` changed: *Actions → Publish to npm → Run workflow* on `main`, then
+   approve `rehearsal`. It ends with `check` and publishes no package and no release; the signature
+   is entered in the public transparency log all the same.
 6. Push a tag: `git tag v<version> && git push origin v<version>`. Approve `npm` once the job
    `evidence` is green, not before.
 
@@ -99,6 +99,9 @@ Beside it, the workflow publishes the signed passport of the release as a GitHub
   passed and only recording them failed; approving then gives a version without a passport.
 - **If `passport`, `sign`, `check` or `release` fails,** choose *Re-run failed jobs*, never *Re-run
   all jobs*: GitHub returns no approval once a run has a second attempt.
+- **If `build`, `evidence` or `publish` fails, or the release was rejected,** do not re-run any job,
+  for the same reason. As long as npm does not have the version, delete the tag, push it again and
+  approve the new run; a defect needs its correction on `main` first.
 - **If `approval` fails,** the version stays without a passport, because npm refuses a version it
   already has. The next patch gets one.
 
