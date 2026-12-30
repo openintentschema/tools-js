@@ -55,6 +55,8 @@ compiles.
 - No network access, and only syntax that Node.js can strip (`erasableSyntaxOnly`).
 - Keep `docs/architecture.md` current with design decisions, `CHANGELOG.md` with user-visible
   changes, and the README with every changed command.
+- Open work stands in [ROADMAP.md](https://github.com/openintentschema/openintentschema/blob/main/ROADMAP.md)
+  of the specification repository, for all three repositories.
 - Changelog: one short line per change that a user notices, at most three or four per version, no
   reasons and no internals; breaking changes marked **Breaking**.
 - Code comments state only the essentials; rationale goes to `docs/architecture.md`.
