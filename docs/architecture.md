@@ -32,7 +32,7 @@ differ, rules, levels and paths may not.
 | `keyless.ts` | Sigstore bundles, verified offline with `@sigstore/verify` against trusted roots |
 | `validator.ts` | `validate()`: signatures, schema, rules |
 | `sarif.ts` | SARIF 2.1.0 output, with line numbers from a JSON scanner |
-| `collect.ts` | the records of JSON files and directories, each once (R10); latest approved intents |
+| `collect.ts` | the records of JSON files and directories, each once (R10), of one written twice the earlier; latest approved intents |
 | `coverage.ts` | intent coverage by the reference method of Appendix D and its variants |
 | `main.ts`, `validate-cli.ts`, `coverage-cli.ts`, `cli.ts` | the `ois` command |
 

@@ -45,9 +45,9 @@ export function load(path: string): unknown {
   }
 }
 
-/** The records of single records, bundles and passports, each once. Identical copies are merged;
- * of a draft and its approved record, the approved one stays. Two records with the same id (and
- * version) but different content break R10. */
+/** The records of single records, bundles and passports, each once. Copies are merged; of a draft
+ * and its approved record, the approved one stays, and of a record written twice, the earlier one.
+ * Two records with the same id (and version) but different content break R10. */
 export function collect(documents: Iterable<unknown>): OisRecord[] {
   const result: OisRecord[] = [];
   const position = new Map<string, number>();
@@ -61,13 +61,26 @@ export function collect(documents: Iterable<unknown>): OisRecord[] {
         continue;
       }
       const kept = result[at] as OisRecord;
-      if (!isDeepStrictEqual(content(kept), content(record))) {
+      if (!isDeepStrictEqual(content(kept), content(record)) && !writtenTwice(kept, record)) {
         throw new CollectError(`R10: two records ${record.id} differ in content`);
       }
-      if (record.status === 'approved' && kept.status !== 'approved') result[at] = record;
+      if (record.type === 'intent') {
+        if (record.status === 'approved' && kept.status !== 'approved') result[at] = record;
+      } else if (created(record) < created(kept)) result[at] = record;
     }
   }
   return result;
+}
+
+/** The same record, written by two runs. Not for an intent: its digest covers createdAt. */
+function writtenTwice(a: OisRecord, b: OisRecord): boolean {
+  const undated = (record: OisRecord) => ({ ...record, createdAt: null });
+  return a.type !== 'intent' && isDeepStrictEqual(undated(a), undated(b));
+}
+
+function created(record: OisRecord): number {
+  const time = Date.parse(record.createdAt);
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time; // reported by the validation
 }
 
 /** Per intent id, in order of appearance, its latest approved version (R15). */

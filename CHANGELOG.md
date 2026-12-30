@@ -5,6 +5,14 @@ change behaviour.
 
 ## Unreleased
 
+## 0.6.2
+
+- `ois coverage` reads records of several runs together, such as those of two jobs of a pipeline.
+  A record written twice, for example the actor of `ois junit`, was refused with "R10: two records
+  … differ in content", because the copies differ in `createdAt`. It now counts once, with the
+  earlier time, as in `ois-tools` 0.19.3 for Python. Two intents that differ in it are still
+  refused, because their digest covers it.
+
 ## 0.6.1
 
 - Each release is also a GitHub release with the package, `SHA256SUMS` and a signed Quality Passport

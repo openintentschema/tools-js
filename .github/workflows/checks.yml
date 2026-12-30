@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env: # as in release.yml
-  TOOLS: d453f6f5c01d90b31548c7fd3985116e7e1a7aee # v0.19.2
+  TOOLS: a8ea578fea0012c8e6f76bff7878d10f43e57a3f # v0.19.3
 
 jobs:
   check:
@@ -33,7 +33,7 @@ jobs:
     name: Same results as the Python tools
     runs-on: ubuntu-latest
     env:
-      OIS_TOOLS: "0.19.2" # the Python release for the copied fixtures
+      OIS_TOOLS: "0.19.3" # the Python release for the copied fixtures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
