@@ -122,6 +122,8 @@ test('a release is no trial', () => {
 
 test('the signer is checked by cosign and by both validators', () => {
   assert.match(scripts('check'), /cosign verify-blob-attestation/);
+  const identity = '--certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF"';
+  assert.ok(scripts('check').includes(identity));
   const validators = scripts('check').match(/ois validate .*"\$\{expected\[@\]\}"$/gm);
   assert.equal(validators?.length, 2); // each at the end of its line, so nothing hides a failure
   const issuer = 'https://token.actions.githubusercontent.com';
