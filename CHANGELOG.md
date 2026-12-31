@@ -5,6 +5,8 @@ change behaviour.
 
 ## Unreleased
 
+## 0.7.1
+
 - Error messages and Markdown keep the text of a document on its line, too.
 - Broken Unicode in a document is a violation.
 
