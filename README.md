@@ -46,31 +46,33 @@ who approved the release. The text of the release shows the same as tables.
 It declares an intent coverage of 0, and that is meant so: the same agent wrote code and tests, so
 no result counts as independent evidence, although every test passed.
 
-[cosign](https://docs.sigstore.dev/cosign/) 3 or later checks that the release workflow of this
-repository signed the passport, at the tag of that version and for this file; `npm pack` fetches
-the package from npm:
+`ois` checks that the passport conforms to the specification, that the release workflow of this
+repository signed it at the tag of that version, and that it is about this file. `npm pack` fetches
+the package from npm; the trusted root comes from the Python tools, since the ones here open no
+network connection:
 
 ```bash
 version=<version>
+workflow=https://github.com/openintentschema/tools-js/.github/workflows/release.yml@refs/tags/v$version
 npm pack ois-tools@$version
 curl -LO https://github.com/openintentschema/tools-js/releases/download/v$version/ois-tools-$version.passport.sigstore.json
+uvx --from 'ois-tools[sigstore]' ois trust update --output trusted_root.json
+npx ois-tools validate ois-tools-$version.passport.sigstore.json \
+  --trusted-root trusted_root.json \
+  --signer "https://token.actions.githubusercontent.com=$workflow" \
+  --artifact ois-tools-$version.tgz
+```
+
+A program should not be the only one to vouch for itself. [cosign](https://docs.sigstore.dev/cosign/)
+3 or later, from another project, checks the signer and the file independently:
+
+```bash
 cosign verify-blob-attestation ois-tools-$version.tgz \
   --bundle ois-tools-$version.passport.sigstore.json \
   --type https://openintentschema.io/passport/v0.3 \
-  --certificate-identity https://github.com/openintentschema/tools-js/.github/workflows/release.yml@refs/tags/v$version \
+  --certificate-identity $workflow \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
-
-and `ois` checks that it conforms to the specification; the trusted root comes from the Python
-tools, since the ones here open no network connection:
-
-```bash
-uvx --from 'ois-tools[sigstore]' ois trust update --output trusted_root.json
-npx ois-tools validate ois-tools-$version.passport.sigstore.json --trusted-root trusted_root.json
-```
-
-Both are needed: `ois validate` accepts a valid signature of any identity and does not say who
-signed.
 
 ## Validate
 
@@ -88,9 +90,11 @@ ois validate passport.json --format sarif > ois.sarif
 | `--trusted-key` | a PEM public key, a directory of `*.pub` files, or `KEYID=FILE`; repeatable |
 | `--trusted-root` | a Sigstore trusted root, or JSON lines as `gh attestation trusted-root` writes them; repeatable |
 | `--profile` | also check a profile, by URI or name (`regulated/v0.3`, `autonomy/v0.2`); records may list it too; repeatable |
+| `--signer` | who has to have signed: `ISSUER=SUBJECT` of a certificate, or a key id; repeatable, and each one has to |
+| `--artifact` | a file whose SHA-256 the passport has to name; needs `--signer`; repeatable |
 
-Exit code 0 means every file conforms (warnings and info allowed), 1 a violation, 2 that an
-argument or file could not be read. Rules, levels, paths, exit codes and formats are the same as
+Exit code 0 means every file conforms (warnings and info allowed), 1 a violation or an unmet
+`--signer` or `--artifact`, 2 that an argument or file could not be read. Rules, levels, paths, exit codes and formats are the same as
 those of the Python `ois validate`; only the wording of schema errors, of Sigstore verification
 failures and of JSON parse errors differs.
 
@@ -108,7 +112,10 @@ passport.json: warning [R12] $.predicate.records[7].context: context is self-dec
 
 Signatures are checked offline: DSSE envelopes with Ed25519 or ECDSA keys you trust, Sigstore
 bundles against trusted roots you give. The signer's key id or certificate identity then counts
-for R12, so a context recorded and signed by another actor is attested.
+for R12, so a context recorded and signed by another actor is attested. Each verified signer is
+shown; anyone can sign a passport that conforms, so say with `--signer` whom you expect. What is not
+met is no violation of the specification: `conforms` stays as it is, and `--format json` lists it
+under `unmet`.
 
 A passport conforms only if the coverage it declares under the method of Appendix D agrees with the
 one its records show (R21). Attested coverage is compared once every signature of the passport is

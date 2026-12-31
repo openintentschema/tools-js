@@ -103,13 +103,34 @@ test('only a package that passed the conformance tests is published', () => {
   assert.deepEqual(needs('publish'), ['build', 'evidence']);
 });
 
-test('the logins of the maintainers reach one step only', () => {
+test('nothing is published without approved requirements', () => {
+  const allowed = { contents: 'read', 'pull-requests': 'read' };
+  assert.deepEqual(job('requirements').permissions, allowed);
+  assert.deepEqual(needs('evidence'), ['build', 'requirements']);
+  // no condition: without requirements it is skipped, and publish waits for its output
+  assert.equal(job('evidence').if, undefined);
+  assert.match(scripts('evidence'), /--requirements requirements\.json/);
+});
+
+test('a release is no trial', () => {
+  assert.doesNotMatch(RELEASE, /--trial/);
+});
+
+test('the signer is checked by cosign and by both validators', () => {
+  assert.match(scripts('check'), /cosign verify-blob-attestation/);
+  const validators = scripts('check').match(/ois validate .*"\$\{expected\[@\]\}"/g);
+  assert.equal(validators?.length, 2);
+  assert.match(scripts('check'), /expected=\(--signer /);
+});
+
+test('the logins of the maintainers reach these steps only', () => {
   const holders = names.flatMap((name) =>
     job(name).steps.filter((step) => JSON.stringify(step).includes('RELEASE_APPROVER')),
   );
-  assert.equal(holders.length, 1);
-  assert.equal(RELEASE.split('secrets.RELEASE_APPROVER').length, 2);
-  assert.match(holders[0]?.run ?? '', /release_passport\.py approval /);
+  assert.equal(holders.length, 2);
+  assert.equal(RELEASE.split('secrets.RELEASE_APPROVER').length, 3);
+  assert.match(holders[0]?.run ?? '', /release_passport\.py requirements /);
+  assert.match(holders[1]?.run ?? '', /release_passport\.py approval /);
 });
 
 test('the approved job is named as it is called', () => {

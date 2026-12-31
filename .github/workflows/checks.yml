@@ -72,16 +72,20 @@ jobs:
           run=(--sums SHA256SUMS --workflow-ref "$GITHUB_WORKFLOW_REF"
             --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           python=(uv run --project tools --locked --no-dev)
-          "${python[@]}" python tools/scripts/release_passport.py evidence "${run[@]}" \
-            --dist dist-package --output ois-bundle.json
+          "${python[@]}" python tools/scripts/release_passport.py requirements --trial \
+            --output requirements.json
+          "${python[@]}" python tools/scripts/release_passport.py evidence "${run[@]}" --trial \
+            --requirements requirements.json --dist dist-package --output ois-bundle.json
           jq -n '{environment: "rehearsal", state: "approved", decidedAt: (now | todate),
             decidedBy: {name: "maintainer-7d31"}}' > approval.json
           "${python[@]}" ois key generate trial
           "${python[@]}" python tools/scripts/release_passport.py passport "${run[@]}" \
             --records ois-bundle.json --approval approval.json --sign trial.key \
             --output passport.json --predicate predicate.json
-          "${python[@]}" ois validate passport.json --trusted-key trial.pub
-          node src/cli.ts validate passport.json --trusted-key trial.pub
+          expected=(--trusted-key trial.pub --signer "$(jq -r '.signatures[0].keyid' passport.json)"
+            --artifact dist-package/ois-tools-*.tgz)
+          "${python[@]}" ois validate passport.json "${expected[@]}"
+          node src/cli.ts validate passport.json "${expected[@]}"
           jq '.payload | @base64d | fromjson' passport.json > statement.json
           "${python[@]}" python tools/scripts/release_passport.py summary --passport statement.json \
             --output summary.md
