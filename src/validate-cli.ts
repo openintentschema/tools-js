@@ -93,7 +93,7 @@ export function main(argv: string[], io: Io): number {
     if (!(error instanceof SigningError || error instanceof ProfileError || isFileError(error))) {
       throw error;
     }
-    io.err(`ois validate: ${(error as Error).message}\n`);
+    io.err(`${oneLine(`ois validate: ${(error as Error).message}`)}\n`);
     return EXIT_USAGE;
   }
 
@@ -103,7 +103,7 @@ export function main(argv: string[], io: Io): number {
     try {
       text = name === '-' ? io.stdin() : readFileSync(name, 'utf8');
     } catch (error) {
-      io.err(`ois validate: ${name}: ${(error as Error).message}\n`);
+      io.err(`${oneLine(`ois validate: ${name}: ${(error as Error).message}`)}\n`);
       return EXIT_USAGE;
     }
     results.set(name, [text, check(text, trustedKeys, trustedRoots, profiles)]);

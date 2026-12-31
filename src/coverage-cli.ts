@@ -114,7 +114,7 @@ export function main(argv: string[], io: Io): number {
   } catch (error) {
     const known = [CoverageError, CollectError, SigningError].some((kind) => error instanceof kind);
     if (!known && !(error instanceof Error && 'code' in error)) throw error;
-    io.err(`ois coverage: ${(error as Error).message}\n`);
+    io.err(`${oneLine(`ois coverage: ${(error as Error).message}`)}\n`);
     return EXIT_USAGE;
   }
 
@@ -262,9 +262,10 @@ function belowList(below: Below[]): string[] {
   return [...lines, ''];
 }
 
-/** Text safe inside a Markdown table cell. */
+/** Text of a document in a Markdown table or list: one line, without columns or HTML. */
 export function cell(text: string): string {
-  return text.replaceAll('|', '\\|').split(/\s+/).filter(Boolean).join(' ');
+  const joined = text.replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '');
+  return oneLine(joined.replaceAll('|', '\\|').replaceAll('<', '&lt;'));
 }
 
 function show(result: Coverage): string[] {
@@ -280,7 +281,7 @@ function percent(value: unknown): string {
 }
 
 function short(reference: string): string {
-  return cell(oneLine(reference.replace(/\/+$/, '').split('/').pop() ?? reference));
+  return cell(reference.replace(/\/+$/, '').split('/').pop() ?? reference);
 }
 
 function usageError(io: Io, problem: string): number {

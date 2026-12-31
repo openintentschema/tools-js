@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { NOBODY, Signers } from './document.ts';
 import type { Report } from './report.ts';
-import { isObject, STATEMENT_TYPE } from './schema.ts';
+import { isObject, loneSurrogate, NO_UNICODE, STATEMENT_TYPE } from './schema.ts';
 
 export const IN_TOTO = 'application/vnd.in-toto+json';
 export const OIS_BUNDLE = 'application/vnd.ois+json';
@@ -99,6 +99,8 @@ export function readPayload(
   try {
     body = strictBase64(envelope.payload ?? '');
     payload = JSON.parse(body.toString('utf8'));
+    const lone = loneSurrogate(payload);
+    if (lone !== undefined) throw new Error(`${lone}: ${NO_UNICODE}`);
   } catch (error) {
     const message = `payload is not base64 JSON: ${(error as Error).message}`;
     return [undefined, Buffer.alloc(0), [violation(message, `${path}.payload`)]];

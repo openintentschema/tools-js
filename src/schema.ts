@@ -11,6 +11,8 @@ export const STATEMENT_TYPE = 'https://in-toto.io/Statement/v1';
 export const PASSPORT_PREDICATE_TYPE = 'https://openintentschema.io/passport/v0.3';
 export const RECORD_TYPES = ['intent', 'artifact', 'actor', 'evidence', 'decision', 'finding'];
 
+export const NO_UNICODE = 'not valid Unicode: half a surrogate pair';
+
 type Schema = { $id: string; $defs: Record<string, { properties?: Record<string, unknown> }> };
 
 const SCHEMA = JSON.parse(
@@ -24,7 +26,10 @@ const validators = new Map<string, ValidateFunction>();
 /** Check one parsed document: a record, a bundle or a passport statement. */
 export function check(document: unknown): Report[] {
   const reports: Report[] = [];
-  if (isObject(document) && document._type === STATEMENT_TYPE) {
+  const lone = loneSurrogate(document);
+  if (lone !== undefined) {
+    reports.push(violation(NO_UNICODE, lone));
+  } else if (isObject(document) && document._type === STATEMENT_TYPE) {
     if (document.predicateType !== PASSPORT_PREDICATE_TYPE) {
       reports.push(
         violation(`predicateType must be '${PASSPORT_PREDICATE_TYPE}'`, '$.predicateType'),
@@ -38,6 +43,20 @@ export function check(document: unknown): Report[] {
     record(document, '$', reports);
   }
   return reports;
+}
+
+/** Where a string holds half a surrogate pair, so that RFC 8785 gives the document no digest. */
+export function loneSurrogate(value: unknown, path = '$'): string | undefined {
+  if (typeof value === 'string') return value.isWellFormed() ? undefined : path;
+  if (value === null || typeof value !== 'object') return undefined;
+  const items = Object.entries(value);
+  const list = Array.isArray(value);
+  if (!list && items.some(([name]) => !name.isWellFormed())) return path;
+  for (const [name, item] of items) {
+    const found = loneSurrogate(item, list ? `${path}[${name}]` : `${path}.${name}`);
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 export function isObject(value: unknown): value is Record<string, unknown> {
