@@ -31,6 +31,7 @@ differ, rules, levels and paths may not.
 | `signing.ts` | DSSE envelopes, key ids and trusted keys |
 | `keyless.ts` | Sigstore bundles, verified offline with `@sigstore/verify` against trusted roots |
 | `validator.ts` | `validate()`: signatures, schema, rules |
+| `expectations.ts` | what the caller expects beside conformance: `--signer` and `--artifact` |
 | `sarif.ts` | SARIF 2.1.0 output, with line numbers from a JSON scanner |
 | `collect.ts` | the records of JSON files and directories, each once (R10), of one written twice the earlier; latest approved intents |
 | `coverage.ts` | intent coverage by the reference method of Appendix D and its variants |
@@ -48,7 +49,8 @@ differ, rules, levels and paths may not.
   library and JSON errors from the runtime; they are worded differently.
 - **Keyless without a fixed identity.** A bundle verifies when its certificate chains to a given
   trusted root and its transparency log entry holds; the certificate identity (issuer, subject)
-  is then matched to actors by R12, not fixed in advance.
+  is then matched to actors by R12, not fixed in advance. Whether it is the one the caller expects is
+  no question of conformance, so `expectations.ts` answers it apart and `conforms` stays as it is.
 - **Coverage is an exact share.** `shares()` returns integers, part and whole, and R21 compares a
   declared value with them, so no rounding decides whether it agrees. Only output is rounded, to
   four decimals, half to even on exact ties, and printed as Python prints floats. JavaScript

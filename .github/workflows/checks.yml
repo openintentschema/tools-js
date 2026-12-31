@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env: # as in release.yml
-  TOOLS: a8ea578fea0012c8e6f76bff7878d10f43e57a3f # v0.19.3
+  TOOLS: 7be8aa597a61cebd4399aed58ce3ffadf45ad259 # v0.20.0
 
 jobs:
   check:
@@ -33,7 +33,7 @@ jobs:
     name: Same results as the Python tools
     runs-on: ubuntu-latest
     env:
-      OIS_TOOLS: "0.19.3" # the Python release for the copied fixtures
+      OIS_TOOLS: "0.20.0" # the Python release for the copied fixtures
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -72,16 +72,20 @@ jobs:
           run=(--sums SHA256SUMS --workflow-ref "$GITHUB_WORKFLOW_REF"
             --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           python=(uv run --project tools --locked --no-dev)
-          "${python[@]}" python tools/scripts/release_passport.py evidence "${run[@]}" \
-            --dist dist-package --output ois-bundle.json
+          "${python[@]}" python tools/scripts/release_passport.py requirements --trial \
+            --output requirements.json
+          "${python[@]}" python tools/scripts/release_passport.py evidence "${run[@]}" --trial \
+            --requirements requirements.json --dist dist-package --output ois-bundle.json
           jq -n '{environment: "rehearsal", state: "approved", decidedAt: (now | todate),
             decidedBy: {name: "maintainer-7d31"}}' > approval.json
           "${python[@]}" ois key generate trial
           "${python[@]}" python tools/scripts/release_passport.py passport "${run[@]}" \
             --records ois-bundle.json --approval approval.json --sign trial.key \
             --output passport.json --predicate predicate.json
-          "${python[@]}" ois validate passport.json --trusted-key trial.pub
-          node src/cli.ts validate passport.json --trusted-key trial.pub
+          expected=(--trusted-key trial.pub --signer "$(jq -r '.signatures[0].keyid' passport.json)"
+            --artifact dist-package/ois-tools-*.tgz)
+          "${python[@]}" ois validate passport.json "${expected[@]}"
+          node src/cli.ts validate passport.json "${expected[@]}"
           jq '.payload | @base64d | fromjson' passport.json > statement.json
           "${python[@]}" python tools/scripts/release_passport.py summary --passport statement.json \
             --output summary.md

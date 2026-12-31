@@ -5,6 +5,13 @@ change behaviour.
 
 ## Unreleased
 
+## 0.7.0
+
+- `ois validate` shows who signed a document.
+- `ois validate --signer` and `--artifact`: check the expected signer and the file a passport is about.
+- Library: `parseSigner()`, `unmet()`, and the signers in the result of `validate()`.
+- A document can no longer write lines of its own into the text output.
+
 ## 0.6.2
 
 - `ois coverage` reads records of several runs together.

@@ -99,7 +99,10 @@ Beside it, the workflow publishes the signed passport of the release as a GitHub
   passed and only recording them failed; approving then gives a version without a passport.
 - **If `passport`, `sign`, `check` or `release` fails,** choose *Re-run failed jobs*, never *Re-run
   all jobs*: GitHub returns no approval once a run has a second attempt.
-- **If `build`, `evidence` or `publish` fails, or the release was rejected,** do not re-run any job,
+- **If `requirements` fails,** the newest intent in `openintentschema/tools` at the commit in `TOOLS`
+  is not approved, or GitHub did not answer; its message says which. The secret has to be the same as
+  there.
+- **If `build`, `requirements`, `evidence` or `publish` fails, or the release was rejected,** do not re-run any job,
   for the same reason. As long as npm does not have the version, delete the tag, push it again and
   approve the new run; a defect needs its correction on `main` first.
 - **If `approval` fails,** the version stays without a passport, because npm refuses a version it
