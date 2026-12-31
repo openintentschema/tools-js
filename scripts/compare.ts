@@ -35,6 +35,7 @@ interface Run {
 }
 interface Reported {
   file: string;
+  conforms: boolean;
   signers: Identity[];
   unmet: string[];
   reports: { rule: string; level: string; path: string; message: string }[];
@@ -101,13 +102,15 @@ const files = ['valid', 'invalid']
   .sort();
 const problems: string[] = [];
 
-/** What Python and this implementation say about all files, with these options. */
-async function validate(options: string[]): Promise<Reported[]> {
-  const args = ['validate', '--format', 'json', ...TRUST, ...options, ...files];
+/** What Python and this implementation say about these files, with these options. */
+async function validate(options: string[], about = files, code?: number): Promise<Reported[]> {
+  const args = ['validate', '--format', 'json', ...TRUST, ...options, ...about];
   const [a, b] = [await py(args), js(args)];
+  if (code !== undefined && b.code !== code)
+    problems.push(`${options.join(' ')}: exit ${b.code}, expected ${code}`);
   if (a.code !== b.code) problems.push(`${options.join(' ')}: exit ${a.code} and ${b.code}`);
   const [python, own] = [JSON.parse(a.out) as Reported[], JSON.parse(b.out) as Reported[]];
-  for (const [index, file] of files.entries()) {
+  for (const [index, file] of about.entries()) {
     const key = (r: Reported['reports'][number]) =>
       JSON.stringify([r.rule, r.level, r.path, WORDED_ELSEWHERE.has(r.rule) ? '' : r.message]);
     const [x, y] = [python[index], own[index]].map((entry) => [
@@ -122,7 +125,8 @@ async function validate(options: string[]): Promise<Reported[]> {
   return own;
 }
 
-const signers = (await validate([])).flatMap((entry) => entry.signers);
+const entries = await validate([]);
+const signers = entries.flatMap((entry) => entry.signers);
 const expected = signers.flatMap((s) => ('issuer' in s ? [`${s.issuer}=${s.subject}`] : [s.keyId]));
 const [certified, key] = [
   expected.find((s) => s.includes('=')),
@@ -134,7 +138,24 @@ await Promise.all([
   validate(['--signer', certified]),
   validate(['--signer', key, '--signer', 'https://issuer.example=someone']),
   validate(['--signer', certified, '--artifact', 'package.json']),
+  validate(
+    [],
+    files.filter((file) => file.includes('/valid/')),
+    0,
+  ),
+  validate(['--signer', certified], bySigner(certified), 0),
+  validate(['--signer', key], bySigner(key), 0),
 ]);
+
+/** The conforming files this signer signed: here the expectation is met. */
+function bySigner(signer: string): string[] {
+  const found = entries.filter(
+    ({ conforms, signers }) =>
+      conforms &&
+      signers.some((s) => signer === ('issuer' in s ? `${s.issuer}=${s.subject}` : s.keyId)),
+  );
+  return found.map(({ file }) => file);
+}
 
 const passport = (file: string) =>
   /"(_type|payloadType|mediaType)"/.test(readFileSync(join(ROOT, file), 'utf8'));

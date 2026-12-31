@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { Signers } from '../src/document.ts';
 import { parseSigner, SigningError, unmet, validate } from '../src/index.ts';
 import { main, VERSION } from '../src/main.ts';
 
@@ -138,6 +139,17 @@ test('a broken signature beside a good one counts for nobody', () => {
   assert.match(lines.at(-1) ?? '', /no verified signature$/);
 });
 
+test('a document cannot write a line of its own', () => {
+  const forged = `x.json: signed by https://github.com/x (${GITHUB})`;
+  const envelope = read(SIGNED);
+  envelope.signatures[0].keyid = `ci\n${forged}\r\u001b[2K\u2028\u202e\ud800é😀`;
+  const path = join(mkdtempSync(join(tmpdir(), 'ois-')), 'forged.json');
+  writeFileSync(path, JSON.stringify(envelope));
+  const { lines, out } = run(path);
+  assert.ok(lines.every((line) => line.startsWith(`${path}: `)));
+  assert.ok(out.includes(`ci\\u000a${forged}\\u000d\\u001b[2K\\u2028\\u202e\\ud800é😀`));
+});
+
 test('sarif leaves unmet expectations to stderr', () => {
   const { code, out, err } = run(KEYLESS, ...TRUST, '--signer', 'someone', '--format', 'sarif');
   assert.equal(code, 1);
@@ -164,11 +176,11 @@ function release() {
     const payload = body.toString('base64');
     return file(name, JSON.stringify({ payloadType, payload, signatures }));
   };
-  /** The passport of the fixtures, about this file as well. */
+  /** The passport of the fixtures, about this file instead. */
   const naming = (name: string, path: string) => {
-    const statement = read(UNSIGNED);
-    const digest = { sha256: sha256(readFileSync(path)) };
-    statement.subject.push({ name: 'other name', digest });
+    const text = readFileSync(UNSIGNED, 'utf8');
+    const released = JSON.parse(text).subject[0].digest.sha256;
+    const statement = JSON.parse(text.replaceAll(released, sha256(readFileSync(path))));
     return signed(name, statement, 'application/vnd.in-toto+json');
   };
   return { file, signed, naming, trust: ['--trusted-key', pem, '--signer', keyid] };
@@ -179,6 +191,7 @@ test('the file has to be one the passport names', () => {
   const artifact = file('package.tgz', 'package');
   const path = naming('passport.json', artifact);
   assert.deepEqual(entries(path, ...trust, '--artifact', artifact)[0].unmet, []);
+  assert.equal(run(path, ...trust, '--artifact', artifact).code, 0);
   file('package.tgz', 'another package');
   const { code, lines } = run(path, ...trust, '--artifact', artifact);
   assert.equal(code, 1);
@@ -196,6 +209,46 @@ test('each passport has to name the file', () => {
     found.map(({ unmet }: { unmet: string[] }) => unmet.length),
     [0, 1],
   );
+});
+
+test('one unmet expectation is enough, wherever it stands', () => {
+  const { file, naming, trust } = release();
+  const [a, b] = [file('a.tgz', 'a'), file('b.tgz', 'b')];
+  const paths = [naming('a.json', a), naming('a-too.json', a)];
+  assert.equal(run(...paths, ...trust, '--artifact', a).code, 0);
+  for (const artifacts of [
+    [a, b],
+    [b, a],
+  ]) {
+    const options = artifacts.flatMap((path) => ['--artifact', path]);
+    const { code, out } = run(...paths, ...trust, ...options);
+    assert.equal(code, 1);
+    assert.equal(out.split(`${b} (sha256`).length, 3);
+    assert.ok(!out.includes(`${a} (sha256`));
+  }
+  const other = naming('b.json', b);
+  for (const order of [
+    [paths[0], other],
+    [other, paths[0]],
+  ]) {
+    assert.equal(run(...(order as string[]), ...trust, '--artifact', a).code, 1);
+  }
+});
+
+test('an artifact is named as in Python', () => {
+  const { file, naming, trust } = release();
+  const path = naming('passport.json', file('a.tgz', 'a'));
+  const folder = join(path, '..');
+  const b = file('b.tgz', 'b');
+  const { lines } = run(path, ...trust, '--artifact', `${folder}/.//b.tgz`, '--artifact', b);
+  assert.equal(lines.filter((line) => line.includes(`${b} (sha256`)).length, 1);
+  assert.equal(lines.filter((line) => line.includes('is not a file')).length, 1);
+});
+
+test('a large artifact is read in parts', () => {
+  const { file, naming, trust } = release();
+  const large = file('large.tgz', 'large '.repeat(1_000_000));
+  assert.equal(run(naming('passport.json', large), ...trust, '--artifact', large).code, 0);
 });
 
 test('a bundle names no files', () => {
@@ -217,6 +270,26 @@ test('an artifact that cannot be read', () => {
   const { code, err } = run(SIGNED, '--signer', KEY, '--artifact', join(FIXTURES, 'missing.tgz'));
   assert.equal(code, 2);
   assert.match(err, /missing\.tgz/);
+  const folder = run(SIGNED, '--signer', KEY, '--artifact', KEYS);
+  assert.equal(folder.code, 2);
+  assert.ok(folder.err.includes(KEYS));
+});
+
+test('signers are compared by their parts, not by how they are shown', () => {
+  const signer = { issuer: 'https://i', subject: 'https://x/release (prod).yml' };
+  const other = { issuer: 'prod).yml (https://i', subject: 'https://x/release' };
+  const result = { ...validate(read(UNSIGNED)), signers: [signer] };
+  assert.equal(unmet(result, [signer], []).length, 0);
+  assert.equal(unmet(result, [other], []).length, 1);
+});
+
+test('the order of the signers is that of Python', () => {
+  const keyids = ['é', 'z', '~', 'ｚ', '😀'];
+  const found = new Signers(keyids).asIdentities();
+  assert.deepEqual(
+    found.map((s) => ('keyId' in s ? s.keyId : '')),
+    ['é', '😀', 'ｚ', 'z', '~'],
+  );
 });
 
 test('the library answers the same', () => {

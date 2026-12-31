@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -176,4 +177,19 @@ test('line of a report path', () => {
   assert.equal(lineOf(text, '$.records[1].derivedFrom'), 5);
   assert.equal(lineOf(text, '$.records[1].missing'), 4);
   assert.equal(lineOf(text, '$.records[9]'), 2);
+});
+
+test('a document cannot write a line of its own into the coverage', () => {
+  const text = readFileSync(join(FIXTURES, 'valid', 'passport.json'), 'utf8');
+  const statement = JSON.parse(text);
+  const [evidence] = statement.predicate.records.filter(
+    (record: { type: string }) => record.type === 'evidence',
+  );
+  evidence.id = 'https://x.example/e\n| forged\nintentCoverage 1.0';
+  const path = join(mkdtempSync(join(tmpdir(), 'ois-')), 'forged.json');
+  writeFileSync(path, JSON.stringify(statement));
+  const plain = run(['coverage', path]);
+  assert.match(plain.out, /e\\u000a\| forged\\u000aintentCoverage 1\.0/);
+  assert.doesNotMatch(plain.out, /^(\| forged|intentCoverage 1\.0)/m);
+  assert.doesNotMatch(run(['coverage', path, '--format', 'markdown']).out, /^\| forged/m);
 });

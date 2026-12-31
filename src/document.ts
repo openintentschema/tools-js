@@ -2,7 +2,7 @@
 // <id>@<version> to that intent or actor version, <id> to the record without version,
 // <id>@<version>#<key> to the intent version.
 
-import type { Identity } from './report.ts';
+import { escaped, type Identity } from './report.ts';
 import { STATEMENT_TYPE } from './schema.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: records are JSON that passed the schema check
@@ -50,14 +50,14 @@ export class Signers {
     return this.keyids.size > 0 || this.identities.size > 0;
   }
 
-  /** Each signer as the identity of an actor states it (section 4.4), in a fixed order. */
+  /** Each signer as the identity of an actor states it (section 4.4), in the order of Python. */
   asIdentities(): Identity[] {
     const certified = [...this.identities].map((pair) => {
       const [issuer, subject] = JSON.parse(pair) as [string, string];
       return { issuer, subject };
     });
     return [...certified, ...[...this.keyids].map((keyId) => ({ keyId }))]
-      .map((identity) => JSON.stringify(identity))
+      .map((identity) => JSON.stringify(identity).replace(/[^ -~]/g, escaped))
       .sort()
       .map((text) => JSON.parse(text) as Identity);
   }

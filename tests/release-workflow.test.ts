@@ -110,6 +110,10 @@ test('nothing is published without approved requirements', () => {
   // no condition: without requirements it is skipped, and publish waits for its output
   assert.equal(job('evidence').if, undefined);
   assert.match(scripts('evidence'), /--requirements requirements\.json/);
+  assert.ok(
+    job('evidence').steps.some((step) => step.with?.pattern === '{sums,requirements}'),
+    'the job evidence gets what requirements found',
+  );
 });
 
 test('a release is no trial', () => {
@@ -118,9 +122,19 @@ test('a release is no trial', () => {
 
 test('the signer is checked by cosign and by both validators', () => {
   assert.match(scripts('check'), /cosign verify-blob-attestation/);
-  const validators = scripts('check').match(/ois validate .*"\$\{expected\[@\]\}"/g);
-  assert.equal(validators?.length, 2);
-  assert.match(scripts('check'), /expected=\(--signer /);
+  const validators = scripts('check').match(/ois validate .*"\$\{expected\[@\]\}"$/gm);
+  assert.equal(validators?.length, 2); // each at the end of its line, so nothing hides a failure
+  const issuer = 'https://token.actions.githubusercontent.com';
+  const signer = `"${issuer}=https://github.com/$GITHUB_WORKFLOW_REF"`;
+  const options = `expected=(--signer ${signer}\n  --artifact "$package")\n`;
+  assert.ok(scripts('check').includes(options));
+  const trial = text('checks.yml');
+  assert.match(trial, /expected=\([^)]*--signer "\$\(jq [^)]*\)"\s+--artifact [^)]*\)/);
+  assert.equal(trial.match(/ validate passport\.json "\$\{expected\[@\]\}"$/gm)?.length, 2);
+});
+
+test('no step hides a failure', () => {
+  assert.doesNotMatch(RELEASE, /continue-on-error|\|\| *(true|:|echo)/);
 });
 
 test('the logins of the maintainers reach these steps only', () => {
@@ -129,8 +143,15 @@ test('the logins of the maintainers reach these steps only', () => {
   );
   assert.equal(holders.length, 2);
   assert.equal(RELEASE.split('secrets.RELEASE_APPROVER').length, 3);
-  assert.match(holders[0]?.run ?? '', /release_passport\.py requirements /);
-  assert.match(holders[1]?.run ?? '', /release_passport\.py approval /);
+  const command =
+    'uv run --project tools --locked --no-dev python tools/scripts/release_passport.py';
+  for (const [index, name] of ['requirements', 'approval'].entries()) {
+    const script = holders[index]?.run?.trim() ?? '';
+    assert.ok(script.startsWith(`${command} ${name} `));
+    // one command, whose failure and output nothing else touches
+    assert.equal(script.replaceAll('\\\n', '').split('\n').length, 1);
+    assert.doesNotMatch(script, /[|;&<>]/);
+  }
 });
 
 test('the approved job is named as it is called', () => {

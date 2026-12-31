@@ -17,6 +17,7 @@ import {
 } from './coverage.ts';
 import { compare, type Declared } from './declared.ts';
 import { loadTrustedRoots, open } from './keyless.ts';
+import { oneLine } from './report.ts';
 import { isObject, STATEMENT_TYPE } from './schema.ts';
 import { loadTrustedKeys, SigningError } from './signing.ts';
 import type { Io } from './validate-cli.ts';
@@ -123,19 +124,19 @@ export function main(argv: string[], io: Io): number {
   if (format === 'markdown') {
     io.out(markdown(result, declared, each, below));
   } else {
-    io.out(show(result));
+    for (const line of show(result)) io.out(`${oneLine(line)}\n`);
     for (const [intent, part] of each) {
-      io.out(`${[intent, ...valuesOf(part, declared, intent)].join('  ')}\n`);
+      io.out(`${oneLine([intent, ...valuesOf(part, declared, intent)].join('  '))}\n`);
     }
     for (const line of valuesOf(result, declared)) io.out(`${line}\n`);
   }
-  for (const fault of faults) io.err(`ois coverage: ${fault}\n`);
+  for (const fault of faults) io.err(`${oneLine(`ois coverage: ${fault}`)}\n`);
   for (const { name, value, intent, minimum } of below) {
     const found =
       value === undefined
         ? `no criteria in scope, so ${name} is`
         : `${name} ${number(value)}${intent ? ` of ${intent}` : ''} is`;
-    io.err(`ois coverage: ${found} below the minimum ${number(minimum)}\n`);
+    io.err(`${oneLine(`ois coverage: ${found} below the minimum ${number(minimum)}`)}\n`);
   }
   return faults.length || below.length ? EXIT_FAILED : EXIT_OK;
 }
@@ -266,18 +267,12 @@ export function cell(text: string): string {
   return text.replaceAll('|', '\\|').split(/\s+/).filter(Boolean).join(' ');
 }
 
-function show(result: Coverage): string {
-  let out = '';
-  for (const criterion of result.criteria) {
-    if (criterion.covered) {
-      out += `${criterion.reference}  covered  ${criterion.counted.join(', ')}\n`;
-      continue;
-    }
-    out += `${criterion.reference}  not covered\n`;
-    if (!criterion.reasons.length) out += '    no evidence\n';
-    for (const [evidence, why] of criterion.reasons) out += `    ${evidence}: ${why}\n`;
-  }
-  return out;
+function show(result: Coverage): string[] {
+  return result.criteria.flatMap(({ covered, reference, counted, reasons }) => {
+    if (covered) return [`${reference}  covered  ${counted.join(', ')}`];
+    const why = reasons.map(([evidence, reason]) => `    ${evidence}: ${reason}`);
+    return [`${reference}  not covered`, ...(why.length ? why : ['    no evidence'])];
+  });
 }
 
 function percent(value: unknown): string {
@@ -285,7 +280,7 @@ function percent(value: unknown): string {
 }
 
 function short(reference: string): string {
-  return reference.replace(/\/+$/, '').split('/').pop() ?? reference;
+  return cell(oneLine(reference.replace(/\/+$/, '').split('/').pop() ?? reference));
 }
 
 function usageError(io: Io, problem: string): number {

@@ -24,16 +24,20 @@ export function unmet(
   artifacts: Iterable<[string, string]>,
 ): string[] {
   const why = result.signers.length ? ' did not sign it' : ': no verified signature';
-  const signed = new Set(result.signers.map(signature));
+  const signed = new Set(result.signers.map(parts));
   const named = new Set(result.subjects.map(({ sha256 }) => sha256));
   return [
     ...[...signers]
-      .filter((signer) => !signed.has(signature(signer)))
+      .filter((signer) => !signed.has(parts(signer)))
       .map((signer) => `expected signer ${nameOf(signer)}${why}`),
     ...[...artifacts]
       .filter(([, digest]) => !named.has(digest))
       .map(([name, digest]) => `${name} (sha256 ${digest}) is not a file this passport names`),
   ];
+}
+
+function parts(signer: Identity): string {
+  return JSON.stringify('keyId' in signer ? [signer.keyId] : [signer.issuer, signer.subject]);
 }
 
 /** As the output says it. */

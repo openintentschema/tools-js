@@ -94,9 +94,9 @@ ois validate passport.json --format sarif > ois.sarif
 | `--artifact` | a file whose SHA-256 the passport has to name; needs `--signer`; repeatable |
 
 Exit code 0 means every file conforms (warnings and info allowed), 1 a violation or an unmet
-`--signer` or `--artifact`, 2 that an argument or file could not be read. Rules, levels, paths, exit codes and formats are the same as
-those of the Python `ois validate`; only the wording of schema errors, of Sigstore verification
-failures and of JSON parse errors differs.
+`--signer` or `--artifact`, 2 that an argument or file could not be read. Rules, levels, paths, exit
+codes and formats are the same as those of the Python `ois validate`; only the wording of schema
+errors, of Sigstore verification failures and of errors in JSON, files and arguments differs.
 
 Each report has a level, a rule and a JSONPath:
 
@@ -171,7 +171,10 @@ const result = validate(passport, { trustedKeys: loadTrustedKeys(['keys/']) });
 if (!result.conforms) console.error(result.reports);
 ```
 
-`validate(document, { trustedKeys, trustedRoots, profiles })` returns `{ conforms, reports }`;
+`validate(document, { trustedKeys, trustedRoots, profiles })` returns `{ conforms, reports, signers,
+subjects }`: the verified signers, and the digests of the files a passport names. `unmet(result,
+signers, artifacts)` answers what `--signer` and `--artifact` do, with signers from `parseSigner(text)`
+and a map of file names to SHA-256.
 `passportCoverage(passport, trustedKeys, trustedRoots)` and `coverage(records, { subject,
 intents, scope })` return the coverage per criterion, its `measurements()`, the exact `shares()`
 behind them and, with `perIntent()`, the coverage of each intent.
