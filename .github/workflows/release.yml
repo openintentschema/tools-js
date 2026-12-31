@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env: # the release of openintentschema/tools with the script and the approved intent
-  TOOLS: a8ea578fea0012c8e6f76bff7878d10f43e57a3f # v0.19.3
+  TOOLS: 7be8aa597a61cebd4399aed58ce3ffadf45ad259 # v0.20.0
 
 jobs:
   build:
