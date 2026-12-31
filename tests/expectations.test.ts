@@ -75,8 +75,9 @@ test('a signer is an identity or a key id', () => {
     issuer: 'https://issuer.example',
     subject: 'https://x.example/a=b',
   });
-  assert.deepEqual(parseSigner('736bcd5b'), { keyId: '736bcd5b' });
-  assert.deepEqual(parseSigner('key=with=equals'), { keyId: 'key=with=equals' });
+  for (const keyId of ['736bcd5b', 'key=with=equals', 'awskms:///alias/a=b']) {
+    assert.deepEqual(parseSigner(keyId), { keyId });
+  }
 });
 
 test('a signer that says too little is refused', () => {

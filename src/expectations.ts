@@ -4,11 +4,11 @@
 import type { Identity, Result } from './report.ts';
 import { SigningError } from './signing.ts';
 
-/** ISSUER=SUBJECT of a certificate, whose issuer is a URI, or otherwise a key id. */
+/** ISSUER=SUBJECT of a certificate, whose issuer is a web address, or otherwise a key id. */
 export function parseSigner(text: string): Identity {
   const at = text.indexOf('=');
   const issuer = at < 0 ? text : text.slice(0, at);
-  if (text && !issuer.includes('://')) return { keyId: text };
+  if (text && !/^https?:\/\//.test(issuer)) return { keyId: text };
   const subject = at < 0 ? '' : text.slice(at + 1);
   if (!subject) {
     throw new SigningError(`'${text}': expected ISSUER=SUBJECT or a key id as signer`);
