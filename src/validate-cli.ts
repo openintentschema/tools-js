@@ -1,12 +1,14 @@
 // Command line interface: ois validate FILE...
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import type { TrustMaterial } from '@sigstore/verify';
 
+import { parseSigner, signature, unmet } from './expectations.ts';
 import { loadTrustedRoots } from './keyless.ts';
 import { ProfileError, resolveProfile } from './profiles.ts';
-import { type Result, result } from './report.ts';
+import { type Identity, type Result, result } from './report.ts';
 import { toSarif } from './sarif.ts';
 import { loadTrustedKeys, SigningError, type TrustedKey } from './signing.ts';
 import { validate } from './validator.ts';
@@ -24,6 +26,7 @@ const EXIT_USAGE = 2;
 const FORMATS = ['text', 'json', 'sarif'];
 const USAGE = `usage: ois validate [-h] [--format {text,json,sarif}] [--trusted-key KEY]
                     [--trusted-root FILE] [--profile PROFILE]
+                    [--signer SIGNER] [--artifact FILE]
                     FILE [FILE ...]
 
 Validate OIS records, bundles and Quality Passports.
@@ -41,6 +44,11 @@ options:
   --profile PROFILE     also check this profile, by URI or name
                         (regulated/v0.3, autonomy/v0.2); records may list it
                         too
+  --signer SIGNER       who has to have signed: ISSUER=SUBJECT of a
+                        certificate, or a key id; each one given has to
+  --artifact FILE       a file the passport has to name by its digest; needs
+                        --signer, because anyone can write a passport about a
+                        file
 `;
 
 export function main(argv: string[], io: Io): number {
@@ -65,10 +73,19 @@ export function main(argv: string[], io: Io): number {
     return EXIT_USAGE;
   }
 
+  if (values.artifact && !values.signer) {
+    io.err(`${USAGE.split('\n\n')[0]}\nois validate: error: --artifact needs --signer\n`);
+    return EXIT_USAGE;
+  }
+
+  let signers: Identity[];
+  let artifacts: Map<string, string>;
   let profiles: string[];
   let trustedKeys: TrustedKey[];
   let trustedRoots: TrustMaterial[];
   try {
+    signers = (values.signer ?? []).map(parseSigner);
+    artifacts = new Map((values.artifact ?? []).map((path) => [path, sha256(path)]));
     profiles = (values.profile ?? []).map(resolveProfile);
     trustedKeys = loadTrustedKeys(values['trusted-key'] ?? []);
     trustedRoots = loadTrustedRoots(values['trusted-root'] ?? []);
@@ -92,24 +109,37 @@ export function main(argv: string[], io: Io): number {
     results.set(name, [text, check(text, trustedKeys, trustedRoots, profiles)]);
   }
 
+  const unexpected = new Map(
+    [...results].map(([name, [, r]]) => [name, unmet(r, signers, artifacts)]),
+  );
+
   if (format === 'sarif') {
     io.out(`${JSON.stringify(toSarif(results, io.version), null, 2)}\n`);
+    for (const [name, messages] of unexpected) {
+      for (const message of messages) io.err(`ois validate: ${name}: ${message}\n`);
+    }
   } else if (format === 'json') {
     const out = [...results].map(([file, [, r]]) => ({
       file,
       conforms: r.conforms,
+      signers: r.signers,
+      unmet: unexpected.get(file),
       reports: r.reports,
     }));
     io.out(`${JSON.stringify(out, null, 2)}\n`);
   } else {
     for (const [name, [, r]] of results) {
+      for (const signer of r.signers) io.out(`${name}: ${signature(signer)}\n`);
       if (!r.reports.length) io.out(`${name}: conforms\n`);
       for (const report of r.reports) {
         io.out(`${name}: ${report.level} [${report.rule}] ${report.path}: ${report.message}\n`);
       }
+      for (const message of unexpected.get(name) ?? []) io.out(`${name}: ${message}\n`);
     }
   }
-  return [...results.values()].every(([, r]) => r.conforms) ? EXIT_CONFORMS : EXIT_VIOLATION;
+  const conform = [...results.values()].every(([, r]) => r.conforms);
+  const met = [...unexpected.values()].every((messages) => !messages.length);
+  return conform && met ? EXIT_CONFORMS : EXIT_VIOLATION;
 }
 
 function parse(argv: string[]) {
@@ -122,6 +152,8 @@ function parse(argv: string[]) {
       'trusted-key': { type: 'string', multiple: true },
       'trusted-root': { type: 'string', multiple: true },
       profile: { type: 'string', multiple: true },
+      signer: { type: 'string', multiple: true },
+      artifact: { type: 'string', multiple: true },
     },
   });
 }
@@ -140,6 +172,10 @@ function check(
     return result([{ level: 'violation', rule: 'json', message, path: '$' }]);
   }
   return validate(document, { trustedKeys, trustedRoots, profiles });
+}
+
+function sha256(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
 function isFileError(error: unknown): boolean {

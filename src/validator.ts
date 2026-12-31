@@ -25,6 +25,7 @@ export function validate(document: unknown, options: Options = {}): Result {
   const { payload, signers, reports, signed: enveloped } = opened;
   if (payload === undefined) return result(reports);
   const found = checkSchema(payload);
+  let subjects: Record<string, string>[] = [];
   if (!found.length && isObject(payload)) {
     const verified = isVerified(opened);
     const parsed = Document.of(payload as OisRecord, { signers, enveloped, verified });
@@ -33,6 +34,7 @@ export function validate(document: unknown, options: Options = {}): Result {
       ...checkDeclared(parsed),
       ...checkProfiles(parsed, options.profiles ?? []),
     );
+    subjects = parsed.subjects;
   }
-  return result([...reports, ...found]);
+  return result([...reports, ...found], signers.asIdentities(), subjects);
 }

@@ -62,7 +62,7 @@ const KEYLESS = existsSync(fixture('valid/keyless-passport.json'));
 test('keyless passports with trusted roots', { skip: !KEYLESS }, () => {
   const roots = ['--trusted-root', fixture('keys/sigstore-public-good.trusted_root.json')];
   const keyless = run(['validate', ...roots, fixture('valid/keyless-passport.json')]);
-  assert.equal(keyless.out, `${fixture('valid/keyless-passport.json')}: conforms\n`);
+  assert.ok(keyless.out.endsWith(`${fixture('valid/keyless-passport.json')}: conforms\n`));
   const tampered = run(['validate', ...roots, fixture('invalid/signature/keyless-tampered.json')]);
   assert.equal(tampered.code, 1);
   assert.match(tampered.out, /violation \[signature\] \$\.verificationMaterial/);

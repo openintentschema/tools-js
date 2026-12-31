@@ -10,11 +10,21 @@ export interface Report {
   path: string; // JSONPath into the input document
 }
 
+/** Like the `identity` of an actor (section 4.4). */
+export type Identity = { issuer: string; subject: string } | { keyId: string };
+
 export interface Result {
   reports: Report[];
   conforms: boolean; // no violation
+  signers: Identity[]; // as verified
+  subjects: Record<string, string>[]; // digests of a passport's files
 }
 
-export function result(reports: Report[]): Result {
-  return { reports, conforms: !reports.some((r) => r.level === 'violation') };
+export function result(
+  reports: Report[],
+  signers: Identity[] = [],
+  subjects: Record<string, string>[] = [],
+): Result {
+  const conforms = !reports.some((r) => r.level === 'violation');
+  return { reports, conforms, signers, subjects };
 }

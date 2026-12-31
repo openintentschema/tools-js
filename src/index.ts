@@ -10,9 +10,10 @@ export {
   passportCoverage,
   type Share,
 } from './coverage.ts';
+export { parseSigner, unmet } from './expectations.ts';
 export { isSigstoreBundle, loadTrustedRoots } from './keyless.ts';
 export { AUTONOMY, ProfileError, REGULATED, resolveProfile } from './profiles.ts';
-export type { Level, Report, Result } from './report.ts';
+export type { Identity, Level, Report, Result } from './report.ts';
 export {
   isEnvelope,
   keyId,
