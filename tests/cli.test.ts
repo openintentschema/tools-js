@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { cell } from '../src/coverage-cli.ts';
 import { main, VERSION } from '../src/main.ts';
 import { lineOf } from '../src/sarif.ts';
+import { loneSurrogate } from '../src/schema.ts';
 import type { Io } from '../src/validate-cli.ts';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
@@ -192,4 +194,53 @@ test('a document cannot write a line of its own into the coverage', () => {
   assert.match(plain.out, /e\\u000a\| forged\\u000aintentCoverage 1\.0/);
   assert.doesNotMatch(plain.out, /^(\| forged|intentCoverage 1\.0)/m);
   assert.doesNotMatch(run(['coverage', path, '--format', 'markdown']).out, /^\| forged/m);
+});
+
+test('an error message is one line', () => {
+  const bundle = JSON.parse(readFileSync(join(FIXTURES, 'valid', 'bundle.json'), 'utf8'));
+  const actor = bundle.records.find((record: { type: string }) => record.type === 'actor');
+  const forged = { ...actor, id: 'https://x.example/a\nintentCoverage 1.0\n' };
+  bundle.records.push(forged, { ...forged, name: 'other' });
+  const folder = mkdtempSync(join(tmpdir(), 'ois-'));
+  writeFileSync(join(folder, 'forged.json'), JSON.stringify(bundle));
+  writeFileSync(join(folder, 'broken.json'), '{"a":\nintentCoverage 1.0\n}');
+  for (const name of ['forged.json', 'broken.json']) {
+    const { code, err } = run(['coverage', join(folder, name), '--build', 'x']);
+    assert.equal(code, 2);
+    assert.match(err, /^ois coverage: .*\\u000aintentCove.*\n$/);
+  }
+  const missing = run(['validate', join(folder, 'a\nb.json')]);
+  assert.match(missing.err, /^ois validate: .*a\\u000ab\.json.*\n$/);
+  const root = run(['validate', join(folder, 'forged.json'), '--trusted-root', `${folder}/a\nb`]);
+  assert.match(root.err, /^ois validate: .*a\\u000ab.*\n$/);
+});
+
+test('a cell holds no HTML, no column and no character that changes the display', () => {
+  assert.equal(cell(' a | b\n\n<h3>c</h3> '), 'a \\| b &lt;h3>c&lt;/h3>');
+  assert.equal(cell('a\u001b[2K\u2028\u202e\ud800é😀'), 'a\\u001b[2K\\u2028\\u202e\\ud800é😀');
+});
+
+test('half a surrogate pair is refused', () => {
+  const passport = JSON.parse(readFileSync(join(FIXTURES, 'valid', 'passport.json'), 'utf8'));
+  const { records } = passport.predicate;
+  const index = records.findIndex((record: { type: string }) => record.type === 'intent');
+  records[index].criteria[0].statement = 'lone \ud800';
+  const path = join(mkdtempSync(join(tmpdir(), 'ois-')), 'lone.json');
+  writeFileSync(path, JSON.stringify(passport));
+  const at = `$.predicate.records[${index}].criteria[0].statement`;
+  const why = 'not valid Unicode: half a surrogate pair';
+  assert.deepEqual(run(['validate', path]), {
+    code: 1,
+    out: `${path}: violation [schema] ${at}: ${why}\n`,
+    err: '',
+  });
+  const covered = run(['coverage', path]);
+  assert.deepEqual([covered.code, covered.out], [2, '']);
+  assert.ok(covered.err.includes(`${at}: ${why}`));
+
+  const payload = Buffer.from('{"_type": "https://in-toto.io/Statement/v1", "\\udfff": 1}');
+  const envelope = { payloadType: 'x', payload: payload.toString('base64'), signatures: [] };
+  writeFileSync(path, JSON.stringify(envelope));
+  assert.ok(run(['validate', path]).out.includes(`payload is not base64 JSON: $: ${why}`));
+  assert.equal(loneSurrogate(['x', { a: '😀' }]), undefined);
 });

@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { OisRecord } from './document.ts';
 import { isSigstoreBundle, openSigstoreBundle } from './keyless.ts';
 import { content } from './rules.ts';
-import { isObject, STATEMENT_TYPE } from './schema.ts';
+import { isObject, loneSurrogate, NO_UNICODE, STATEMENT_TYPE } from './schema.ts';
 import { isEnvelope, openEnvelope } from './signing.ts';
 
 export class CollectError extends Error {}
@@ -36,13 +36,17 @@ export function files(inputs: string[]): string[] {
 }
 
 export function load(path: string): unknown {
+  let document: unknown;
   try {
-    return JSON.parse(readFileSync(path, 'utf8'));
+    document = JSON.parse(readFileSync(path, 'utf8'));
   } catch (error) {
     if (error instanceof SyntaxError)
       throw new CollectError(`${path}: not valid JSON: ${error.message}`);
     throw error;
   }
+  const lone = loneSurrogate(document);
+  if (lone !== undefined) throw new CollectError(`${path}: ${lone}: ${NO_UNICODE}`);
+  return document;
 }
 
 /** The records of single records, bundles and passports, each once. Copies are merged; of a draft
